@@ -319,6 +319,8 @@ def turn_events(rows):
         k = _row_kind(r)
         if k:
             ev.append(("mark", k))
+            if k == "stopfb" and LASTVIEW_MARK in _user_text(r):
+                ev.append(("note", "lastview"))
             continue
         if r.get("type") != "assistant" or r.get("isSidechain") or r.get("isApiErrorMessage"):
             continue
@@ -330,6 +332,36 @@ def turn_events(rows):
             elif b.get("type") == "tool_use":
                 ev.append(("tool", b.get("name") or "", b.get("input") or {}))
     return ev
+
+
+# stop_once.py appends this to the LAST pushback an instruction may get after a final answer
+# that carried the deliverables table (2026-12-02). The answer written after it is the one the
+# user sees last, so a complete re-answer there is the requested form, not a repetition.
+LASTVIEW_MARK = u"【この返答が最後の表示】"
+
+
+def lastview_flags(ev):
+    """-> (flags aligned with answers_of_turn(ev), pending): an answer is flagged when it was
+    written after a pushback carrying LASTVIEW_MARK; pending = such a pushback is the last
+    thing in ev (the next answer, e.g. a precheck draft, follows it)."""
+    flags, cur, pend = [], [], False
+    for e in ev:
+        if e[0] == "note":
+            if e[1] == "lastview":
+                pend = True
+        elif e[0] == "text":
+            cur.append(e[1])
+        elif e[0] == "tool":
+            cur = []
+        elif e[0] == "mark":
+            if cur:
+                flags.append(pend)
+                pend = False
+            cur = []
+    if cur:
+        flags.append(pend)
+        pend = False
+    return flags, pend
 
 
 def classify(ev):
@@ -537,6 +569,14 @@ def repetition(prevs, draft, changed=()):
     return out
 
 
+# any markdown table (header + separator row), same test as stop_once.TABLE_RE (Fable F10/S9)
+_ANY_TABLE = re.compile(r"^\s*\|.*\|\s*\n\s*\|[\s:|-]*-[\s:|-]*\|?\s*$", re.M)
+
+
+def _has_table(t):
+    return bool(_ANY_TABLE.search(_visible(t) or ""))
+
+
 def analyze(ev):
     kind = classify(ev)
     inters, finals = split_inters(ev)
@@ -559,8 +599,15 @@ def analyze(ev):
     }
     answers = answers_of_turn(ev)
     res["answers"] = len(answers)
+    lv = lastview_flags(ev)[0]
     res["repeat"] = [(i + 1, why) for i in range(1, len(answers))
+                     if not (i < len(lv) and lv[i])
                      for why in [repetition(answers[:i], answers[i])] if why]
+    # the reply to a 【この返答が最後の表示】 pushback must be the complete answer or 「以上」
+    # (stop_once 2026-12-02; Fable F1: nothing checked its form)
+    res["lastview_bad"] = [i + 1 for i in range(1, len(answers)) if i < len(lv) and lv[i]
+                           and _visible(answers[i]).strip().strip(u"。.") != u"以上"
+                           and any(_has_table(a) for a in answers[:i]) and not _has_table(answers[i])]
     res["violations"] = violations(res)
     return res
 
@@ -568,6 +615,9 @@ def analyze(ev):
 def violations(r):
     """Most severe first: on_prompt shows only the head of this list."""
     out = []
+    if r.get("lastview_bad"):
+        out.append(u"差し戻し（【この返答が最後の表示】）のあとの%d本目が、表の無い追記で終わった。"
+                   u"直すなら結論・表ごと1本で書き直し、足すことが無ければ「以上」だけ" % r["lastview_bad"][-1])
     if r.get("repeat"):
         n, why = r["repeat"][0]
         out.append(u"前の回答の再掲 %d本（%d本目: %s）" % (len(r["repeat"]), n, u"・".join(why)))

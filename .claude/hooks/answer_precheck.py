@@ -157,7 +157,8 @@ def own_checks(rows, draft):
         out.append(u"[待ち] 自分で起動したバックグラウンド作業が%d件まだ終わっていない。結果が報告に入るなら、"
                    u"いま最終回答を書かずに終え、全件そろってから1回だけ書く（途中で書くと同じ報告が2本になる）。" % pending)
     prevs = R.answers_of_turn(ev)
-    why = R.repetition(prevs, draft, changed_since_last_answer(ev))
+    # After stop_once's 【この返答が最後の表示】 pushback a complete re-answer is the requested form.
+    why = [] if R.lastview_flags(ev)[1] else R.repetition(prevs, draft, changed_since_last_answer(ev))
     if why:
         out.append(u"[再掲] この指示ですでに表示した回答と重なる（%s）。前に書いた結論・成果物表・留保・"
                    u"Next Action は書かず、変わった点だけを書く。" % u"・".join(why))
@@ -354,18 +355,211 @@ def save_state(sid, rec):
         pass
 
 
-def passed(transcript_path, session_id):
-    """True when the turn's final answer is a draft this script passed (review_gate)."""
-    try:
-        recs = [r for r in _records(session_id) if r.get("ok")]
-        if not recs:
+# PASSED DRAFT vs WRITTEN ANSWER (2026-12-02, user: 「スマホで見ると、肝心の表が回答から表示されなく
+# なっていて、フックが起動した後のどうでもいい情報が表示される」)
+# Session 7eab32f2 2026-12-02 04:14Z: the draft PASSED, the answer was the same draft reworded
+# (「だった」→「でした」, similarity 0.969), the exact-hash match failed, review_gate re-opened the
+# turn and two addenda became the last thing on screen. Measured over 30 days: of 82 (PASS draft,
+# next answer) pairs only 10 were identical after whitespace removal; 71 had similarity >= 0.75
+# with length ratio <= 1.4. Answers of OTHER turns against the same drafts: max 0.379.
+SIM_MIN = 0.75
+LEN_MAX = 1.4
+SIM_CAP = 12000
+INSERT_MAX = 24
+URL_RE = re.compile(r"https?://[^\s)\]>\"'`|]+")
+LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
+# Words whose count changing flips a claim (Fable 2026-12-02 F4: 「FAIL→PASS」「未push→push済」).
+STATUS_CLASSES = (("FAIL", re.compile(u"FAIL|失敗|不合格")),
+                  ("PASS", re.compile(u"PASS|成功|合格")),
+                  ("PENDING", re.compile(u"未(?:push|確認|反映|対応|完了|検証|実行|着手|commit|コミット|配布|公開|作成)|まだ")),
+                  ("DONE", re.compile(u"済|完了")),
+                  ("YES", re.compile(u"はい")), ("NO", re.compile(u"いいえ")),
+                  ("ACT", re.compile(u"push|commit|コミット|マージ|merge|公開し|公開済|送信|削除|配布|deploy")))
+NEG_RE = re.compile(u"ない|ません|無い|ず[、。]")
+FLIP_SPAN = 8    # a short changed span that adds or drops a negation is a polarity flip
+TAIL_RE = re.compile(u"^\\s*\\*{0,2}(留保|代替案|Next Action|前提)", re.M)
+READONLY_CMD = re.compile(
+    r"^\s*(?:cd\s+\S+\s*$|cat|head|tail|type|echo|printf|ls|dir|wc|grep|rg|Get-Content|Select-String|"
+    r"TZ=\S+\s+date|date|sleep|pwd|true|Select-Object|"
+    r"git\s+(?:-C\s+\S+\s+)?(?:status|log|diff|show|ls-tree|rev-parse|fetch))\b")
+UNSAFE_IN_CMD = re.compile(r"\$\(|`|(?<![&>|])&(?![&>])|--output|-delete|-exec|\btee\b")
+TEMP_WRITE = re.compile(r">\s*[\"']?(?:\$\{?(?:TEMP|TMP)\}?|/tmp/|[^\s\"']*(?:AppData[/\\]+Local[/\\]+Temp|scratchpad))",
+                        re.I)
+TEMP_RM = re.compile(r"^\s*rm\s+(?:-f\s+)?[\"']?(?:\$\{?(?:TEMP|TMP)\}?|/tmp/|[^\s\"']*(?:AppData[/\\]+Local[/\\]+Temp|scratchpad))",
+                     re.I)
+HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1[ \t]*(?=\n|$)", re.S)
+PRECHECK_SEG = re.compile(r"^\s*(?:\S*python[\d.]*(?:\.exe)?|py)\s+[^\n]*answer_precheck\.py\b")
+QUIET_TOOLS = {"Read", "Grep", "Glob", "ToolSearch", "TodoWrite", "TaskList", "TaskGet",
+               "mcp__playwright-ext__browser_tabs", "mcp__playwright__browser_tabs",
+               "mcp__claude-in-chrome__tabs_close_mcp", "mcp__claude-in-chrome__tabs_context_mcp"}
+
+
+def _norm(t):
+    return re.sub(r"\s+", "", t or "")
+
+
+def _table_rows(t):
+    return sum(1 for ln in (t or "").splitlines() if ln.strip().startswith("|"))
+
+
+def matches(draft, final):
+    """The written answer is the passed draft reworded: no new link, no flipped status word,
+    no table row or tail line added/removed, no run of 25+ new or dropped characters.
+    Used only by review_gate's skip (its review is a checklist, not a content check);
+    stop_once's general suppression needs the identical text (Fable 2026-12-02 F4)."""
+    a, b = _norm(draft), _norm(final)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if len(b) > LEN_MAX * len(a) or len(a) > LEN_MAX * len(b):
+        return False
+    if set(URL_RE.findall(final or "")) - set(URL_RE.findall(draft or "")):
+        return False   # a link the precheck never saw (unverified_identifier_guard runs on links)
+    if set(LINK_RE.findall(final or "")) - set(LINK_RE.findall(draft or "")):
+        return False
+    if _table_rows(draft) != _table_rows(final):
+        return False
+    if sorted(TAIL_RE.findall(draft or "")) != sorted(TAIL_RE.findall(final or "")):
+        return False
+    import difflib
+    sm = difflib.SequenceMatcher(None, a[:SIM_CAP], b[:SIM_CAP], autojunk=False)
+    if sm.ratio() < SIM_MIN:
+        return False
+    # Rewording, not new content. Real PASS pairs (30 days, 71 with similarity >= 0.75): the
+    # largest new run was <= 13 chars in a quarter, <= 35 in half; the incident's largest was 20.
+    for t, i1, i2, j1, j2 in sm.get_opcodes():
+        if t == "equal":
+            continue
+        if max(j2 - j1, i2 - i1) > INSERT_MAX:
             return False
-        rows = R.read_rows(transcript_path, need_boundary=True)
+        # a changed span may not flip a claim: 「FAIL→PASS」「未push→push済」 (Fable 2026-12-02 F4);
+        # 「ない→ません」 stays in one class and is rewording
+        sa, sb = a[max(0, i1 - 2):i2 + 2], b[max(0, j1 - 2):j2 + 2]
+        ca = {k for k, rx in STATUS_CLASSES if rx.search(sa)}
+        cb = {k for k, rx in STATUS_CLASSES if rx.search(sb)}
+        if ca != cb:
+            return False
+        if max(i2 - i1, j2 - j1) <= FLIP_SPAN and bool(NEG_RE.search(sa)) != bool(NEG_RE.search(sb)):
+            return False
+    return True
+
+
+def _segments(cmd):
+    c = HEREDOC.sub("<<HEREDOC", cmd or "")
+    c = re.sub(r"\d?>\s*/dev/null|2>&1|\d?>\s*\$null|\|\s*Out-Null", "", c)
+    return [s for s in re.split(r"&&|\|\||;|\n|\|", c) if s.strip()]
+
+
+def is_precheck_call(e):
+    """A Bash/PowerShell call that runs answer_precheck.py (not one that merely names it:
+    Grep, Edit, `precheck; git push`, a commit message -- Fable 2026-12-02 F3)."""
+    if e[0] != "tool" or e[1] not in ("Bash", "PowerShell"):
+        return False
+    segs = _segments(str((e[2] or {}).get("command", "")))
+    if not any(PRECHECK_SEG.match(s) for s in segs):
+        return False
+    return all(PRECHECK_SEG.match(s) or _readonly_seg(s, allow_temp_write=True) for s in segs)
+
+
+def _readonly_seg(seg, allow_temp_write=False):
+    if UNSAFE_IN_CMD.search(seg):
+        return False
+    # PowerShell runs a parenthesised argument: `echo (Remove-Item x)` (Fable 2026-12-02)
+    if "(" in re.sub(r"'[^']*'|\"[^\"]*\"", "", seg):
+        return False
+    # `git fetch origin main:main` moves a local branch
+    if re.match(r"^\s*git\s+(?:-C\s+\S+\s+)?fetch\b", seg) and ":" in seg:
+        return False
+    if TEMP_RM.match(seg) and not re.search(r"\s-\w*r", seg):
+        return True
+    if ">" in seg:
+        if not (allow_temp_write and TEMP_WRITE.search(seg) and seg.count(">") == 1):
+            return False
+        seg = TEMP_WRITE.sub("", seg)
+    if re.match(r"^\s*git\s+branch\b", seg):
+        return False
+    return bool(READONLY_CMD.match(seg)) or seg.strip().startswith("<<HEREDOC")
+
+
+def _readonly(cmd):
+    return all(_readonly_seg(s) for s in _segments(cmd))
+
+
+def quiet_since_precheck(rows):
+    """No tool call that can change files or outside state, and no prompt typed by the human,
+    between the last precheck run of this turn and the answer."""
+    ev = R.turn_events(rows) or []
+    idx = [i for i, e in enumerate(ev) if is_precheck_call(e)]
+    if not idx:
+        return False
+    for e in ev[idx[-1] + 1:]:
+        if e[0] != "tool" or e[1] in QUIET_TOOLS:
+            continue
+        if e[1] in ("Bash", "PowerShell") and _readonly(str((e[2] or {}).get("command", ""))):
+            continue
+        return False
+    # a prompt the human queued after the precheck (Fable 2026-12-02 F12)
+    seen = False
+    for r in rows:
+        if r.get("type") == "assistant":
+            for b in ((r.get("message") or {}).get("content") or []):
+                if isinstance(b, dict) and b.get("type") == "tool_use" and is_precheck_call(
+                        ("tool", b.get("name") or "", b.get("input") or {})):
+                    seen = True
+        elif seen and r.get("type") == "attachment":
+            a = r.get("attachment") or {}
+            p = a.get("prompt")
+            if (a.get("type") == "queued_command" and isinstance(p, str) and p.strip()
+                    and not p.lstrip().startswith(("<task-notification>", "<agent-message", "<cross-session",
+                                                   "Another Claude session"))):
+                return False
+    return True
+
+
+def last_precheck_said_pass(rows):
+    """The result of this transcript's LAST precheck call starts with PASS. A later FIX of another
+    draft is not outlived by an older PASS (Fable 2026-12-02 F2); a subagent's precheck (same
+    session id, separate records) is not in the parent's rows, so it cannot erase the parent's PASS
+    (Fable I5)."""
+    last = None
+    for r in rows:
+        if r.get("isSidechain"):
+            continue
+        for b in ((r.get("message") or {}).get("content") or []):
+            if not isinstance(b, dict):
+                continue
+            if r.get("type") == "assistant" and b.get("type") == "tool_use" and is_precheck_call(
+                    ("tool", b.get("name") or "", b.get("input") or {})):
+                last, res = b.get("id"), None
+            elif r.get("type") == "user" and b.get("type") == "tool_result" and last and b.get("tool_use_id") == last:
+                c = b.get("content")
+                if isinstance(c, list):
+                    c = "".join(x.get("text", "") for x in c if isinstance(x, dict))
+                res = str(c or "")
+    if not last:
+        return False
+    try:
+        return res.lstrip().startswith("PASS")
+    except Exception:
+        return False
+
+
+def passed(transcript_path, session_id, rows=None, exact=False):
+    """True when the transcript's last precheck run PASSED, a PASSED record of this turn holds the
+    final answer's draft, and nothing was changed after that run. exact=True (stop_once): the
+    answer must be that draft verbatim (whitespace aside); otherwise rewording is allowed
+    (review_gate)."""
+    try:
+        rows = rows if rows is not None else R.read_rows(transcript_path, need_boundary=True)
         tk, fin = turn_key(rows), final_text(rows)
-        if not fin.strip():
+        if not fin.strip() or not last_precheck_said_pass(rows):
             return False
         h = norm_hash(fin)
-        return any(r.get("turn") == tk and r.get("hash") == h for r in recs)
+        recs = [r for r in _records(session_id) if r.get("turn") == tk and r.get("ok")]
+        if not any(r.get("hash") == h or (not exact and matches(r.get("draft"), fin)) for r in recs):
+            return False
+        return quiet_since_precheck(rows)
     except Exception:
         return False
 
@@ -427,13 +621,15 @@ def main(argv):
     broken = [(n, k + (": " + r[:120] if r else "")) for n, k, r in results if k in ("timeout", "error")]
     ok = not blocks and not findings and not broken   # a crashed check is not a pass (C2)
     save_state(sid, {"turn": turn_key(rows), "hash": norm_hash(draft), "ok": ok,
+                     "draft": draft[:SIM_CAP * 2],
                      "t": int(time.time()), "blocks": [n for n, _ in blocks],
                      "own": len(findings)})
 
     lines = []
     if ok:
-        lines.append(u"PASS: 下書きをそのまま最終回答として1回だけ書く。変えたらもう一度通す"
-                     u"（review_gate は一致した下書きのときだけ差し戻しを省く）。")
+        lines.append(u"PASS: 下書きをそのまま最終回答として1回だけ書く。このあとファイル・外部を変える"
+                     u"操作をしたら、もう一度通す（通した下書きと同じ回答なら、Stop フックは回答のあとに"
+                     u"差し戻さない。一字でも変えると別の回答として検査される）。")
     else:
         lines.append(u"FIX: 指摘%d件。直した下書きをもう一度通してから最終回答を書く。"
                      % (len(blocks) + len(findings) + len(broken)))

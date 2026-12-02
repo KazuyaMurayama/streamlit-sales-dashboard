@@ -94,8 +94,113 @@ def instruction_state(tp):
     return key, frozenset(launched - done)
 
 
+# AFTER THE FINAL ANSWER (2026-12-02, user: 「スマホで見ると、肝心の表が回答から表示されなくなっていて、
+# フックが起動した後のどうでもいい情報が表示されるようなミスが起きている」)
+# ------------------------------------------------------------------------------------------
+# Session 7eab32f2 2026-12-02 04:14Z: the answer with the deliverables table had PASSED
+# answer_precheck (reworded, so review_gate's exact-hash skip missed it); review_gate re-opened
+# the turn -> addendum 1; at the next Stop article_quality_gate (via repo_hook_bridge) blocked on
+# 14 articles other sessions had changed -> addendum 2 + Next Action. Every Stop hook here was
+# "once per hook", so two different hooks gave two extra messages.
+# CLASS: a Stop hook forces another visible message after the instruction's final answer.
+# Measured 14 days, VS Code / Remote Control sessions: 128 of 175 instructions had a final-looking
+# answer followed by a pushback and another message; in 49 the last message lacked the table the
+# final answer had. Rules (any Stop hook that calls install()):
+#   1. the final answer is, verbatim, the draft of this turn's LATEST answer_precheck run, that run
+#      PASSED, and nothing was changed after it -> no block at all (the precheck already showed
+#      every pushback). Rewording is tolerated only by review_gate's own skip (a checklist, not a
+#      content check); content hooks still see a reworded answer (Fable 2026-12-02 F4).
+#   2. a block on a final-looking answer opens the instruction's ONE round. Later Stops of the
+#      same instruction are not pushed back -- unless the model did new work (a tool call that can
+#      change files or outside state) after the round opened: that answer is new and gets a round
+#      of its own (Fable F5). Hooks of the same Stop share the round (same answer, same count).
+#   3. the block that opens a round on an answer with the deliverables table tells the model its
+#      reply is the last thing on screen (complete answer or 「以上」); response_length_guard flags
+#      a reply that is neither on the next prompt (Fable F1).
+FINAL_RE = re.compile(u"(\\|\\s*成果物\\s*\\||留保\\**\\s*[:：]|Next Action|^#+\\s*結論|^\\*\\*結論)", re.M)
+# any markdown table (header row + separator row): the table the user needs may not be 成果物 (Fable F10/S9)
+TABLE_RE = re.compile(u"^\\s*\\|.*\\|\\s*\\n\\s*\\|[\\s:|-]*-[\\s:|-]*\\|?\\s*$", re.M)
+LASTVIEW_NOTE = (u"\n\n【この返答が最後の表示】この指示で、回答のあとの差し戻しはこれが最後。この返答はスマホでも"
+                 u"最後に表示される。何かを足す・直すなら、追記だけで終えず、直した最終回答（結論・表・"
+                 u"留保・Next Action）を1本で書く。足すことが無ければ「以上」だけ書く。")
+
+
+def _final_text(rows):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import response_length_guard as g
+    ev = g.turn_events(rows) or []
+    if not ev or ev[-1][0] != "text":
+        return ""
+    ans = g.answers_of_turn(ev)
+    return ans[-1] if ans else ""
+
+
+def _instruction_rows(rows):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import response_length_guard as g
+    for i in range(len(rows) - 1, -1, -1):
+        if g._is_boundary(rows[i]) or _queued_human(rows[i]):
+            return rows[i:]
+    return rows
+
+
+def _work_and_texts(rows):
+    """-> (tool calls that can change files / outside state, answer texts) in this instruction."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import answer_precheck as ap
+    work = texts = 0
+    for r in _instruction_rows(rows):
+        if r.get("type") != "assistant" or r.get("isSidechain"):
+            continue
+        for b in ((r.get("message") or {}).get("content") or []):
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "text" and (b.get("text") or "").strip():
+                texts += 1
+            elif b.get("type") == "tool_use":
+                name, inp = b.get("name") or "", b.get("input") or {}
+                e = ("tool", name, inp)
+                if name in ap.QUIET_TOOLS or ap.is_precheck_call(e):
+                    continue
+                if name in ("Bash", "PowerShell") and ap._readonly(str(inp.get("command", ""))):
+                    continue
+                work += 1
+    return work, texts
+
+
+def _round_gate(d, key, rows, fin=None):
+    """-> 'pass' | 'suppress' | 'open' (pass, and this block opens a round on a table answer)."""
+    fin = _final_text(rows) if fin is None else fin
+    h = hashlib.sha1(re.sub(r"\s+", "", fin).encode("utf-8", "replace")).hexdigest()[:16]
+    work, texts = _work_and_texts(rows)
+    p = os.path.join(d, "_round.json")
+    try:
+        with io.open(p, encoding="utf-8") as f:
+            st = json.load(f)
+    except Exception:
+        st = {}
+    if st.get("key") == key:
+        if st.get("h") == h and st.get("texts") == texts:
+            return "pass"                      # another hook of the same Stop
+        if work <= st.get("work", 0):
+            return "suppress"                  # the reply to the round, no new work
+    if fin and FINAL_RE.search(fin):
+        _save(d, p, {"key": key, "h": h, "texts": texts, "work": work, "t": int(time.time())})
+        return "open" if TABLE_RE.search(fin) else "pass"
+    return "pass"
+
+
+def close_round(d, key, rows):
+    """The PASSED answer closes the instruction like a round does (stop_once rule 1)."""
+    fin = _final_text(rows)
+    work, texts = _work_and_texts(rows)
+    _save(d, os.path.join(d, "_round.json"), {
+        "key": key, "h": hashlib.sha1(re.sub(r"\s+", "", fin).encode("utf-8", "replace")).hexdigest()[:16],
+        "texts": texts, "work": work, "t": int(time.time()), "precheck": 1})
+
+
 def decide(hook, ev):
-    """True = let the block through (and remember it)."""
+    """True / 'open' = let the block through (and remember it); False = suppress."""
     tp = ev.get("transcript_path")
     if not tp or not os.path.exists(tp):
         return True
@@ -106,6 +211,21 @@ def decide(hook, ev):
     sid += "_" + hashlib.sha1(os.path.normcase(os.path.abspath(tp)).encode("utf-8", "replace")).hexdigest()[:8]
     d = os.path.join(STATE_ROOT, sid)
     p = os.path.join(d, hook + ".json")
+    rows = None
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import response_length_guard as g
+        import answer_precheck as ap
+        rows = g.read_rows(tp, need_boundary=True)
+        if ap.passed(tp, ev.get("session_id"), rows=rows, exact=True):
+            # The PASSED answer is the instruction's final answer: it also closes the round, so a
+            # message written after it (a hook outside stop_once re-opened the turn) is not pushed
+            # back either unless new work follows.
+            close_round(d, key, rows)
+            _log(hook, sid, "post_precheck")
+            return False
+    except Exception:
+        pass
     st = {}
     try:
         with io.open(p, encoding="utf-8") as f:
@@ -123,8 +243,26 @@ def decide(hook, ev):
             _save(d, p, {"key": key, "held": ps, "t": int(time.time())})
             _log(hook, sid, "pending")
             return False
+    gate = "pass"
+    try:
+        if rows is not None:
+            gate = _round_gate(d, key, rows)
+    except Exception:
+        gate = "pass"
+    if gate == "suppress":
+        _log(hook, sid, "second_round")
+        return False
     _save(d, p, {"key": key, "blocked": 1, "t": int(time.time())})
-    return True
+    return "open" if gate == "open" else True
+
+
+def _with_note(data):
+    try:
+        obj = json.loads(data.decode("utf-8", "replace").strip())
+        obj["reason"] = (obj.get("reason") or "") + LASTVIEW_NOTE
+        return json.dumps(obj, ensure_ascii=True).encode("ascii")
+    except Exception:
+        return data
 
 
 def _save(d, p, obj):
@@ -186,6 +324,8 @@ def install(hook=None):
                 ok = (not _is_block(data)) or decide(hook, ev)
             except Exception:
                 ok = True
+            if ok == "open":
+                data = _with_note(data)
             if ok:
                 real.buffer.write(data)
                 real.buffer.flush()
