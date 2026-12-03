@@ -909,6 +909,16 @@ def on_prompt(ev):
         return
     st = _load(_state_path(ev))
     msg = RULES
+    try:  # blocks carried over from the previous final answer (stop_once rule 0, 2026-12-03)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import stop_once
+        pr = (ev.get("prompt") or "").lstrip()
+        # slash commands (/compact, /clear, skills) are not the next request: keep the findings
+        carried = "" if pr.startswith(("/", "<command-")) else stop_once.pop_deferred(ev)
+        if carried:
+            msg += u"\n" + carried
+    except Exception:
+        pass
     prev = st.get("violations") or []
     if prev:
         # Worst item + trend only. Listing every item every turn is wallpaper

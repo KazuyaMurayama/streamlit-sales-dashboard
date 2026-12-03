@@ -114,6 +114,7 @@ def instruction_state(tp):
 #      same instruction are not pushed back -- unless the model did new work (a tool call that can
 #      change files or outside state) after the round opened: that answer is new and gets a round
 #      of its own (Fable F5). Hooks of the same Stop share the round (same answer, same count).
+#   (Rules 2-3 were replaced by rule 0 below on 2026-12-03; kept here as the record of why.)
 #   3. the block that opens a round on an answer with a table tells the model its reply is the
 #      only thing the phone shows, so the reply must be the complete final answer again -- never
 #      「以上」 or an addendum; response_length_guard flags a reply without the table on the next
@@ -121,13 +122,6 @@ def instruction_state(tp):
 #      pushed-back answer folded into 「11 件のコマンドを実行…」 and only the reply 「以上」 -- the
 #      12-02 note had offered 「以上」 on the premise that the earlier answer stays visible.
 FINAL_RE = re.compile(u"(\\|\\s*成果物\\s*\\||留保\\**\\s*[:：]|Next Action|^#+\\s*結論|^\\*\\*結論)", re.M)
-# any markdown table (header row + separator row): the table the user needs may not be 成果物 (Fable F10/S9)
-TABLE_RE = re.compile(u"^\\s*\\|.*\\|\\s*\\n\\s*\\|[\\s:|-]*-[\\s:|-]*\\|?\\s*$", re.M)
-LASTVIEW_NOTE = (u"\n\n【この返答が最後の表示】この指示で、回答のあとの差し戻しはこれが最後。スマホ（Remote "
-                 u"Control）では前の回答がツール実行の折りたたみ行に入り、この返答だけが見える（2026-12-03 "
-                 u"画面で確認）。直すことが無くても、結論・表・留保・Next Action を含む最終回答を1本で書き直す"
-                 u"（直す点があれば直した版で）。「以上」や追記だけで終えない。上の「再掲しない」「以上だけ書く」"
-                 u"より、この指示を優先する。")
 
 
 def _final_text(rows):
@@ -155,7 +149,14 @@ def _work_and_texts(rows):
     import answer_precheck as ap
     work = texts = 0
     for r in _instruction_rows(rows):
-        if r.get("type") != "assistant" or r.get("isSidechain"):
+        if r.get("isSidechain"):
+            continue
+        c = (r.get("message") or {}).get("content")
+        if r.get("type") == "user" and isinstance(c, str) and (
+                c.lstrip().startswith(QUEUED_WAKE) or (r.get("isMeta") and u"予約" in c[:40])):
+            work += 1   # a task notification / scheduled check-in re-opens a closed instruction (Fable 12-03)
+            continue
+        if r.get("type") != "assistant":
             continue
         for b in ((r.get("message") or {}).get("content") or []):
             if not isinstance(b, dict):
@@ -173,47 +174,102 @@ def _work_and_texts(rows):
     return work, texts
 
 
-def _round_gate(d, key, rows, fin=None):
-    """-> 'pass' | 'suppress' | 'open' (pass, and this block opens a round on a table answer)."""
-    fin = _final_text(rows) if fin is None else fin
-    h = hashlib.sha1(re.sub(r"\s+", "", fin).encode("utf-8", "replace")).hexdigest()[:16]
-    work, texts = _work_and_texts(rows)
-    p = os.path.join(d, "_round.json")
-    try:
-        with io.open(p, encoding="utf-8") as f:
-            st = json.load(f)
-    except Exception:
-        st = {}
-    if st.get("key") == key:
-        if st.get("h") == h and st.get("texts") == texts:
-            return "pass"                      # another hook of the same Stop
-        if work <= st.get("work", 0):
-            return "suppress"                  # the reply to the round, no new work
-    if fin and FINAL_RE.search(fin):
-        _save(d, p, {"key": key, "h": h, "texts": texts, "work": work, "t": int(time.time())})
-        return "open" if TABLE_RE.search(fin) else "pass"
-    return "pass"
-
-
 def close_round(d, key, rows):
-    """The PASSED answer closes the instruction like a round does (stop_once rule 1)."""
-    fin = _final_text(rows)
-    work, texts = _work_and_texts(rows)
-    _save(d, os.path.join(d, "_round.json"), {
-        "key": key, "h": hashlib.sha1(re.sub(r"\s+", "", fin).encode("utf-8", "replace")).hexdigest()[:16],
-        "texts": texts, "work": work, "t": int(time.time()), "precheck": 1})
+    """The PASSED answer closes the instruction: later Stops are neither blocked nor carried over
+    (the precheck already showed every block) unless new work follows (stop_once rule 1)."""
+    work, _texts = _work_and_texts(rows)
+    _save(d, os.path.join(d, "_round.json"), {"key": key, "work": work, "t": int(time.time()), "precheck": 1})
 
 
-def decide(hook, ev):
-    """True / 'open' = let the block through (and remember it); False = suppress."""
+# NO PUSHBACK ON A FINAL ANSWER (2026-12-03, user: 「同じ内容が何度も掲載されるようなミスも同時に防ぐ
+# 必要があります」「フックの設計を変えるとか、チェックのタイミングを変えるとか」)
+# ------------------------------------------------------------------------------------------
+# Rules 2/3 above kept one pushback round per instruction, and its reply had to choose between
+# two complaints: a complete re-answer (PC shows the same report twice -- 11-27, 12-03) or a
+# short reply (the phone shows only it -- 12-02, 12-03). No reply satisfies both, so the round
+# itself goes. Measured 14 days to 2026-12-03 (tests/replay_post_answer_pushback.py --mode defer):
+# 76% of the visible text of instructions with a final answer came AFTER that answer; of the
+# pushbacks on it, 23% led to any change of files or outside state, 77% only to more text.
+# Rule 0 (before rules 1-3): once the instruction has a final-looking answer, a block is not
+# sent. It is written to _deferred.json and handed to the model with the NEXT human prompt
+# (response_length_guard -> pop_deferred), so nothing is dropped and no message is forced. The
+# check before the answer is answer_precheck (every hook on the draft). Blocks before any final
+# answer (an interim stop) are unchanged: those make the model continue, not repeat.
+
+
+def _sid(ev):
+    tp = ev.get("transcript_path") or ""
+    sid = re.sub(r"[^A-Za-z0-9_.-]", "_", str(ev.get("session_id") or "nosession"))[:60]
+    return sid + "_" + hashlib.sha1(os.path.normcase(os.path.abspath(tp)).encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _has_final(rows):
+    """Any final-looking answer text of the main thread in the current instruction."""
+    for r in _instruction_rows(rows):
+        if r.get("type") != "assistant" or r.get("isSidechain"):
+            continue
+        for b in ((r.get("message") or {}).get("content") or []):
+            if isinstance(b, dict) and b.get("type") == "text" and FINAL_RE.search(b.get("text") or ""):
+                return True
+    return False
+
+
+DEFER_MAX_ITEMS, DEFER_ITEM_CHARS = 12, 600
+
+
+def _defer(d, key, hook, data):
+    """One file per hook and instruction: Stop hooks run in parallel, so a shared read-modify-write
+    file loses items (test P1, 2026-12-03)."""
+    try:
+        reason = (json.loads(data.decode("utf-8", "replace").strip()).get("reason") or "").strip()
+    except Exception:
+        reason = ""
+    dd = os.path.join(d, "_deferred")
+    p = os.path.join(dd, re.sub(r"[^A-Za-z0-9_.-]", "_", hook)[:60] + "_" + str(key)[:24] + ".json")
+    # latest wins: a later answer of the same instruction (after more work) replaces the finding
+    _save(dd, p, {"hook": hook, "key": key, "reason": reason[:DEFER_ITEM_CHARS], "t": int(time.time())})
+
+
+DEFER_HEAD = (u"【前の回答のあとに見つかった指摘（差し戻さずに持ち越した）】前の回答はもう画面に出ている。"
+              u"下の指摘のうち、依頼者の判断・行動が変わるもの（誤り・未確認・未対応）だけを今回の作業で直し、"
+              u"今回の回答で直した点を1行で触れる。前の回答の再掲・指摘への逐一の返答はしない。"
+              u"今回の依頼と関係なく、直す価値も無いものは無視してよい。")
+
+
+def pop_deferred(ev):
+    """UserPromptSubmit (a human prompt): the carried-over blocks as one context text, then cleared."""
+    import glob
+    items = []
+    try:
+        for fp in glob.glob(os.path.join(STATE_ROOT, _sid(ev), "_deferred", "*.json")):
+            try:
+                with io.open(fp, encoding="utf-8") as f:
+                    items.append(json.load(f))
+            except Exception:
+                pass
+            try:
+                os.remove(fp)
+            except Exception:
+                pass
+    except Exception:
+        return ""
+    items = sorted(items, key=lambda i: i.get("t", 0))[-DEFER_MAX_ITEMS:]
+    if not items:
+        return ""
+    lines = [u"- [%s] %s" % (i.get("hook"), re.sub(r"\s+", " ", i.get("reason") or "")[:DEFER_ITEM_CHARS])
+             for i in items]
+    return DEFER_HEAD + u"\n" + u"\n".join(lines)
+
+
+def decide(hook, ev, data=None):
+    """True = let the block through (and remember it); False = suppress (or carry it over)."""
     tp = ev.get("transcript_path")
     if not tp or not os.path.exists(tp):
         return True
     key, pending = instruction_state(tp)
-    sid = re.sub(r"[^A-Za-z0-9_.-]", "_", str(ev.get("session_id") or "nosession"))[:60]
     # The transcript file is part of the identity: a session id reused with another transcript
     # (tests, a resumed copy) is another conversation.
-    sid += "_" + hashlib.sha1(os.path.normcase(os.path.abspath(tp)).encode("utf-8", "replace")).hexdigest()[:8]
+    sid = _sid(ev)
     d = os.path.join(STATE_ROOT, sid)
     p = os.path.join(d, hook + ".json")
     rows = None
@@ -248,26 +304,24 @@ def decide(hook, ev):
             _save(d, p, {"key": key, "held": ps, "t": int(time.time())})
             _log(hook, sid, "pending")
             return False
-    gate = "pass"
     try:
-        if rows is not None:
-            gate = _round_gate(d, key, rows)
+        final = rows is not None and _has_final(rows)
     except Exception:
-        gate = "pass"
-    if gate == "suppress":
-        _log(hook, sid, "second_round")
+        final = False
+    if final:
+        try:
+            with io.open(os.path.join(d, "_round.json"), encoding="utf-8") as f:
+                rd = json.load(f)
+            if rd.get("key") == key and rd.get("precheck") and _work_and_texts(rows)[0] <= rd.get("work", 0):
+                _log(hook, sid, "post_precheck_closed")
+                return False
+        except Exception:
+            pass
+        _defer(d, key, hook, data or b"")
+        _log(hook, sid, "deferred")
         return False
     _save(d, p, {"key": key, "blocked": 1, "t": int(time.time())})
-    return "open" if gate == "open" else True
-
-
-def _with_note(data):
-    try:
-        obj = json.loads(data.decode("utf-8", "replace").strip())
-        obj["reason"] = (obj.get("reason") or "") + LASTVIEW_NOTE
-        return json.dumps(obj, ensure_ascii=True).encode("ascii")
-    except Exception:
-        return data
+    return True
 
 
 def _save(d, p, obj):
@@ -297,6 +351,8 @@ class _Sink(io.BytesIO):
 def install(hook=None):
     if os.environ.get("ANSWER_PRECHECK") == "1":
         return   # answer_precheck shows every pushback on the draft; its HOME is a copy (Fable S6)
+    if os.environ.get("STOP_ONCE_OFF") == "1":
+        return   # unit tests of one hook's detection (what answer_precheck sees); rule 0 has its own tests
     hook = hook or os.path.splitext(os.path.basename(sys.argv[0] or "hook"))[0]
     try:
         raw = sys.stdin.buffer.read()
@@ -326,14 +382,16 @@ def install(hook=None):
             if not data:
                 return
             try:
-                ok = (not _is_block(data)) or decide(hook, ev)
+                ok = (not _is_block(data)) or decide(hook, ev, data)
             except Exception:
                 ok = True
-            if ok == "open":
-                data = _with_note(data)
             if ok:
-                real.buffer.write(data)
-                real.buffer.flush()
+                if hasattr(real, "buffer"):
+                    real.buffer.write(data)
+                    real.buffer.flush()
+                else:   # a text-only stdout, e.g. the Codex tee (_TeeOut) of pre_index_read_guard
+                    real.write(data.decode("utf-8", "replace"))
+                    real.flush()
         except Exception:
             pass
 

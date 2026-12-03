@@ -558,5 +558,11 @@ def main():
 
 
 if __name__ == "__main__":
+    try:  # Stop: no block once a final answer exists, carried to the next prompt (stop_once rule 0)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import stop_once
+        stop_once.install("pre_index_read_guard")
+    except Exception:
+        pass
     main()
     sys.exit(0)
