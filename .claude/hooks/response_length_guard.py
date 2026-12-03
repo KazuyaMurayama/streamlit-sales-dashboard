@@ -603,10 +603,10 @@ def analyze(ev):
     res["repeat"] = [(i + 1, why) for i in range(1, len(answers))
                      if not (i < len(lv) and lv[i])
                      for why in [repetition(answers[:i], answers[i])] if why]
-    # the reply to a 【この返答が最後の表示】 pushback must be the complete answer or 「以上」
+    # the reply to a 【この返答が最後の表示】 pushback must be the complete answer, table included --
+    # 「以上」 too is flagged: 2026-12-03 the phone showed only 「以上」 (the answer was folded away)
     # (stop_once 2026-12-02; Fable F1: nothing checked its form)
     res["lastview_bad"] = [i + 1 for i in range(1, len(answers)) if i < len(lv) and lv[i]
-                           and _visible(answers[i]).strip().strip(u"。.") != u"以上"
                            and any(_has_table(a) for a in answers[:i]) and not _has_table(answers[i])]
     res["violations"] = violations(res)
     return res
@@ -616,8 +616,9 @@ def violations(r):
     """Most severe first: on_prompt shows only the head of this list."""
     out = []
     if r.get("lastview_bad"):
-        out.append(u"差し戻し（【この返答が最後の表示】）のあとの%d本目が、表の無い追記で終わった。"
-                   u"直すなら結論・表ごと1本で書き直し、足すことが無ければ「以上」だけ" % r["lastview_bad"][-1])
+        out.append(u"差し戻し（【この返答が最後の表示】）のあとの%d本目が、表の無い返答（「以上」・追記）で"
+                   u"終わった。スマホにはこの返答しか出ない。直すことが無くても結論・表ごと最終回答を1本で"
+                   u"書き直す" % r["lastview_bad"][-1])
     if r.get("repeat"):
         n, why = r["repeat"][0]
         out.append(u"前の回答の再掲 %d本（%d本目: %s）" % (len(r["repeat"]), n, u"・".join(why)))

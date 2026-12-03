@@ -114,15 +114,20 @@ def instruction_state(tp):
 #      same instruction are not pushed back -- unless the model did new work (a tool call that can
 #      change files or outside state) after the round opened: that answer is new and gets a round
 #      of its own (Fable F5). Hooks of the same Stop share the round (same answer, same count).
-#   3. the block that opens a round on an answer with the deliverables table tells the model its
-#      reply is the last thing on screen (complete answer or 「以上」); response_length_guard flags
-#      a reply that is neither on the next prompt (Fable F1).
+#   3. the block that opens a round on an answer with a table tells the model its reply is the
+#      only thing the phone shows, so the reply must be the complete final answer again -- never
+#      「以上」 or an addendum; response_length_guard flags a reply without the table on the next
+#      prompt (Fable F1). 2026-12-03 the user's phone (Remote Control, mobile app) showed the
+#      pushed-back answer folded into 「11 件のコマンドを実行…」 and only the reply 「以上」 -- the
+#      12-02 note had offered 「以上」 on the premise that the earlier answer stays visible.
 FINAL_RE = re.compile(u"(\\|\\s*成果物\\s*\\||留保\\**\\s*[:：]|Next Action|^#+\\s*結論|^\\*\\*結論)", re.M)
 # any markdown table (header row + separator row): the table the user needs may not be 成果物 (Fable F10/S9)
 TABLE_RE = re.compile(u"^\\s*\\|.*\\|\\s*\\n\\s*\\|[\\s:|-]*-[\\s:|-]*\\|?\\s*$", re.M)
-LASTVIEW_NOTE = (u"\n\n【この返答が最後の表示】この指示で、回答のあとの差し戻しはこれが最後。この返答はスマホでも"
-                 u"最後に表示される。何かを足す・直すなら、追記だけで終えず、直した最終回答（結論・表・"
-                 u"留保・Next Action）を1本で書く。足すことが無ければ「以上」だけ書く。")
+LASTVIEW_NOTE = (u"\n\n【この返答が最後の表示】この指示で、回答のあとの差し戻しはこれが最後。スマホ（Remote "
+                 u"Control）では前の回答がツール実行の折りたたみ行に入り、この返答だけが見える（2026-12-03 "
+                 u"画面で確認）。直すことが無くても、結論・表・留保・Next Action を含む最終回答を1本で書き直す"
+                 u"（直す点があれば直した版で）。「以上」や追記だけで終えない。上の「再掲しない」「以上だけ書く」"
+                 u"より、この指示を優先する。")
 
 
 def _final_text(rows):
