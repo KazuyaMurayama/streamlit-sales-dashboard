@@ -57,12 +57,13 @@ except Exception:  # pragma: no cover
 NAME = "good_example_gate"
 REG = os.path.join(".claude", "good_examples.json")
 STATE_DIR = os.path.join(os.path.expanduser("~"), ".claude", "state", NAME + "_seen")
-COMMIT_RE = re.compile(r"\bgit\b[\s\\]+(?:-[^\s]+[\s\\]+(?:[^\s-][^\s]*[\s\\]+)?|[\w.=-]+=[^\s]*[\s\\]+)*commit\b")
+ADD_RE = re.compile(r"\bgit(?:\.exe)?(?:\s+-C\s+\S+)?\s+add\b")
+COMMIT_RE = re.compile(r"\bgit(?:\.exe)?[\s\\]+(?:-[^\s]+[\s\\]+(?:[^\s-][^\s]*[\s\\]+)?|[\w.=-]+=[^\s]*[\s\\]+)*commit\b")
 PLACEHOLDER = r"[〇○◯＿_]+|X{2,}|ＸＸ|\.\.\.|…+"
-POS_AFTER = re.compile(r"^[」』]?\s*(?:みたいな|みたいに|のような|のように|がいい|が良い|でいい|で良い|が適切|が正しい|が論点|にして|にしろ|にせよ|で書|と書け|と書いて|を使え|を使って|を例に)")
+POS_AFTER = re.compile(r"^[」』]?\s*(?:みたいな|みたいに|という形|の形で|が自然|のような|のように|がいい|が良い|でいい|で良い|が適切|が正しい|が論点|にして|にしろ|にせよ|で書|と書け|と書いて|を使え|を使って|を例に)")
 POS_BEFORE = re.compile(r"(?:例えば|たとえば|例[:：]|私の例|自分の例|僕の例|この例|次の例|お手本|手本)[^。\n]{0,6}$")
 CHECKY = re.compile(r"/scripts/|/rules/|/hooks/|check|lint|gate|guard|rule|_test|test_|selftest|検査|規則", re.I)
-NEG_AFTER = re.compile(r"下手|変な|へんな|おかしな|おかし|ダメ|だめ|駄目|使わな|書かな|書くな|使うな|やめ|ではな|じゃな|NG|不自然|いらな|要らな|不要|誤|間違|残さな|消し|削|嫌|いや")
+NEG_AFTER = re.compile(r"下手|変な|へんな|おかしな|おかし|ダメ|だめ|駄目|使わな|書かな|書くな|使うな|やめ|ではな|じゃな|NG|不自然|いらな|要らな|不要|誤|間違|残さな|消し|削|嫌|(?<!い)いや")
 
 
 def norm(s):
@@ -134,8 +135,10 @@ def commit_paths(repo, cmd):
     m = re.search(r"\s--\s+(.+)$", cmd.split("&&")[-1].split(";")[0] if "commit" in cmd else cmd)
     if m:
         files.update(x.strip("\"'") for x in m.group(1).split())
-    if re.search(r"commit\b[^;&|]*\s-(?:a|am|[a-zA-Z]*a[a-zA-Z]*)\b", cmd):
+    if re.search(r"commit\b[^;&|]*\s-(?:a|am|[a-zA-Z]*a[a-zA-Z]*)\b", cmd) or ADD_RE.search(cmd):
+        # 同じコマンドの git add は実行前のステージに出ないので、作業ツリーの変更と未追跡も対象にする（2026-12-07 Fable の反証）
         files.update(_git(repo, ["diff", "--name-only"]).split())
+        files.update(_git(repo, ["ls-files", "--others", "--exclude-standard"]).split())
     return files
 
 
@@ -178,11 +181,29 @@ def pre_commit(ev):
         try:
             was = {x for e in json.loads(old).get("examples", []) for x in e.get("exemplars", [])}
             now = {x for e in reg.get("examples", []) for x in e.get("exemplars", [])}
-            gone = sorted(was - now)
-            if gone and "good-example-removed-by-user" not in json.dumps(reg, ensure_ascii=False):
+            oldreg = json.loads(old)
+            ok_rm = {x for r in reg.get("removed_by_user", []) if (r.get("quote") or "").strip() for x in r.get("exemplars", [])}
+            gone = sorted(was - now - ok_rm)
+            if gone:
                 deny("【良い例の受理ゲート】依頼者の良い例の見本文が台帳から消えている（「%s」ほか %d 件）。"
                      "見本が検査を通らないなら、直すのは検査・規則の側。依頼者がその例をやめると言った場合だけ、"
-                     "台帳の該当項目に \"good-example-removed-by-user\": \"依頼者の逐語の発言\" を残して消す。" % (gone[0][:40], len(gone)))
+                     "台帳の removed_by_user に {\"exemplars\": [消す見本], \"quote\": \"依頼者の逐語の発言\"} を足して消す。" % (gone[0][:40], len(gone)))
+                return
+            # 台帳の設定の書き換えで無効化するのを止める（command の差し替え・watch の縮小・kind の変更。2026-12-07 Fable の反証）
+            kinds_old = {e.get("id"): e.get("kind") for e in oldreg.get("examples", [])}
+            kinds_now = {e.get("id"): e.get("kind") for e in reg.get("examples", [])}
+            changed = []
+            if (oldreg.get("command") or "") != (reg.get("command") or ""):
+                changed.append("command")
+            if not set(reg.get("watch") or []) >= set(oldreg.get("watch") or []):
+                changed.append("watch の縮小")
+            if any(i in kinds_now and kinds_now[i] != k for i, k in kinds_old.items()):
+                changed.append("kind")
+            q_old = json.dumps(oldreg.get("config_change_by_user"), ensure_ascii=False)
+            q_now = json.dumps(reg.get("config_change_by_user"), ensure_ascii=False)
+            if changed and (not reg.get("config_change_by_user") or q_now == q_old):
+                deny("【良い例の受理ゲート】台帳の %s を変えている。見本を検査に通さなくする変更になりうるので止める。"
+                     "依頼者が変更を指示した場合だけ、台帳の config_change_by_user に依頼者の逐語の発言と日付を新しく書いて commit する。" % "・".join(changed))
                 return
         except Exception:
             pass
@@ -293,14 +314,13 @@ def on_stop(ev):
 
 
 def main():
-    if os.environ.get("CLAUDE_HEADLESS_JOB") == "1":
-        return
     try:
         ev = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
     except Exception:
         return
     if ev.get("hook_event_name") == "Stop":
-        on_stop(ev)
+        if os.environ.get("CLAUDE_HEADLESS_JOB") != "1":   # 無人の job は依頼の文が無いので Stop だけ外す。commit の検査は外さない
+            on_stop(ev)
     elif ev.get("tool_name") in ("Bash", "PowerShell"):
         pre_commit(ev)
 
