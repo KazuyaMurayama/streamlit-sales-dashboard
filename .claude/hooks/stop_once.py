@@ -342,6 +342,35 @@ def _log(hook, sid, why):
         pass
 
 
+def _strip_screen(hook, ev, data):
+    """Take systemMessage out of a Stop hook's output and write it to ~/.claude/logs/stop_warn.log.
+
+    WHY (2026-12-07, user: 「stop says の連続、ユーザーには表示させるなといったはず」; first said 2026-11-04
+    「大量のStop says:、ユーザーに知らせる意味あんのか？」): a Stop hook's systemMessage is shown on the
+    user's screen as "Stop says: ..." and never reaches the model. The 11-04 fix moved two hooks
+    (report_render_guard, near_duplicate_guard) to the log one by one; countermeasure_gate,
+    delegation_guard, claim_consistency_guard, plain_language_guard and ja_quality_guard kept printing.
+    Doing it here, at the exit every Stop hook shares, covers every hook, present and future.
+    A block's reason still goes to the model; only the screen line is removed.
+    STOP_WARN_LOG moves the log (tests)."""
+    try:
+        obj = json.loads(data.decode("utf-8", "replace").strip() or "null")
+    except Exception:
+        return data
+    if not isinstance(obj, dict) or "systemMessage" not in obj:
+        return data
+    msg = obj.pop("systemMessage")
+    try:
+        p = os.environ.get("STOP_WARN_LOG") or os.path.join(os.path.expanduser("~"), ".claude", "logs", "stop_warn.log")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with io.open(p, "a", encoding="utf-8") as f:
+            f.write(u"%s\t%s\t%s\t%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), _sid(ev), hook,
+                                            str(msg).replace("\n", " / ")))
+    except Exception:
+        pass
+    return json.dumps(obj, ensure_ascii=False).encode("utf-8") if obj else b""
+
+
 class _Sink(io.BytesIO):
     """Capture buffer that survives a hook re-wrapping or closing sys.stdout (Fable S5)."""
     def close(self):
@@ -379,6 +408,10 @@ def install(hook=None):
             except Exception:
                 pass
             data = cap.getvalue()
+            try:
+                data = _strip_screen(hook, ev, data)
+            except Exception:
+                pass
             if not data:
                 return
             try:
