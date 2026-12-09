@@ -103,7 +103,10 @@ def is_doc(p):
 def repo_root(path):
     d = path if os.path.isdir(path) else os.path.dirname(path)
     while d and not os.path.isdir(d):
-        d = os.path.dirname(d)
+        up = os.path.dirname(d)
+        if up == d:  # 無いドライブ（"s:/" 等）の根で dirname が動かなくなる。2026-12-09 無限ループで1コアを数時間使い続けた
+            return ""
+        d = up
     return git(["rev-parse", "--show-toplevel"], d).strip() if d else ""
 
 
@@ -399,7 +402,8 @@ def attribute(root, ref, st):
     return new, gone
 
 
-SHELL_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|/[a-z]/|~/|\$TEMP|%TEMP%)[^\s\"';&|()<>]+")
+# ドライブ文字の前に英数字があれば取らない（"https://" の "s:/" をドライブと読んでいた・2026-12-09）
+SHELL_PATH = re.compile(r"(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|/[a-z]/|~/|\$TEMP|%TEMP%)[^\s\"';&|()<>]+")
 GIT_SUB = r"\bgit(?:\s+-[Cc]\s+(?:\"[^\"]*\"|'[^']*'|\S+)|\s+--?[\w.-]+(?:=\S+)?)*\s+"
 # 残す操作は git のサブコマンドの位置だけを見る（HEAD^{commit}・コメントの commit・git stash push を拾わない）
 PERSIST = re.compile(GIT_SUB + r"(?:commit|commit-tree|push|update-ref|send-pack)\b")
