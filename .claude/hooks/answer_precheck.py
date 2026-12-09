@@ -299,13 +299,26 @@ def run_hooks(cmds, payload, home, tmpd, cwd):
             procs.append((name, p))
         except Exception as e:
             procs.append((name, e))
+    # 入力は全部のフックへ先に渡してから待つ。1本ずつ communicate(data) で渡していたため、後ろのフックは
+    # 前のフックが終わるまで標準入力を待ち、自己期限（55秒・_arm_self_deadline）で exit 1 になっていた
+    # （2026-12-09: good_example_gate が json.loads(stdin.read()) のまま55秒で打ち切られ「実行できなかった検査」に）。
+    # 入力は数百バイトでパイプの容量に収まるので、書いて閉じるだけで止まらない。
+    for name, p in procs:
+        if isinstance(p, Exception):
+            continue
+        try:
+            p.stdin.write(data)
+            p.stdin.close()
+        except Exception:
+            pass
     out = []
+    t_end = time.time() + HOOK_TIMEOUT_S
     for name, p in procs:
         if isinstance(p, Exception):
             out.append((name, "error", str(p)))
             continue
         try:
-            so, se = p.communicate(data, timeout=HOOK_TIMEOUT_S)
+            so, se = p.communicate(timeout=max(1.0, t_end - time.time()))
         except subprocess.TimeoutExpired:
             p.kill()
             out.append((name, "timeout", ""))
