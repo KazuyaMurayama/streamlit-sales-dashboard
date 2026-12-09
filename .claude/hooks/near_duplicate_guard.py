@@ -90,6 +90,7 @@ WHY（2026-09-30 依頼者指摘）
     systemMessage で警告する（サイズの近い順に見るので、同サイズの複製は打ち切り前に見つかって止まる）。
     PreToolUse を警告止まりにした理由は上の「2つの場面」。
 """
+import bisect
 import io
 import json
 import os
@@ -789,13 +790,17 @@ def find_pairs(root, targets, deadline):
     if not tg:
         idx.save(live)
         return [], 0
-    sizes = [idx.stat(a)[0] for a, _v in tg]
+    # 大きさの近さは、並べた大きさの両隣だけを見れば最小が決まる（|x-s|/s は s<=x で減り s>=x で増える）。
+    # 全組み合わせ（候補×対象）だと、別セッションが2,500本を変えた Soulful で並べ替えだけに13.6秒かかり、
+    # 期限を使い切って1本も比べないまま終わっていた（2026-12-09 hang_risk_scan の続き・answer_precheck で時間切れ）
+    sizes = sorted(idx.stat(a)[0] for a, _v in tg)
 
     def prio(rel):
         st = idx.stat(rel)
         if st is None:
             return (2, 0)
-        near = min(abs(st[0] - s) / float(max(s, 1)) for s in sizes)
+        k = bisect.bisect_left(sizes, st[0])
+        near = min(abs(st[0] - s) / float(max(s, 1)) for s in sizes[max(0, k - 1):k + 1])
         return (0 if idx.cached(rel) is not None else (1 if near <= 0.5 else 2), near)
 
     others = sorted((r for r in cand), key=prio)
