@@ -325,7 +325,27 @@ def main():
         pre_commit(ev)
 
 
+_DEADLINE_LOG = None
+
+
+def _arm_self_deadline(sec=None):
+    """自己期限（2026-12-09）: このフックが止まったら sec 秒で自分を終了する（終了コード1＝止めずに通す）。
+    親の Claude Code がフックを見捨てても Python のプロセスは残り、無限ループで CPU 1コアを3時間使い続けた事故の対策。
+    スレッドの時計（threading.Timer）は正規表現の実行中に動けないため faulthandler を使う。期限に達したときの
+    スタックは一時フォルダの claude_hook_timeouts.log に残す（黙って通ると守りが消えたことに気づけないため）。"""
+    global _DEADLINE_LOG
+    try:
+        import faulthandler
+        import tempfile
+        sec = sec or float(os.environ.get("CLAUDE_HOOK_DEADLINE_SEC") or 55)
+        _DEADLINE_LOG = open(os.path.join(tempfile.gettempdir(), "claude_hook_timeouts.log"), "a", encoding="utf-8")
+        faulthandler.dump_traceback_later(sec, exit=True, file=_DEADLINE_LOG)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    _arm_self_deadline()
     try:
         if "--stop" in sys.argv:
             import stop_once

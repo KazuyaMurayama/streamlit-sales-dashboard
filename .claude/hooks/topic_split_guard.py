@@ -534,7 +534,11 @@ def on_write(payload):
         return 0                      # 既存ファイルの上書きは新規作成ではない（異常入力も通す: M2）
     d = os.path.dirname(os.path.abspath(fp))
     while d and not os.path.isdir(d):
-        d = os.path.dirname(d)
+        up = os.path.dirname(d)
+        if up == d:                   # 無いドライブ（"q:/" 等）の根で dirname が動かなくなる（2026-12-09 bulk_scope_guard と同じ型）
+            d = ""
+            break
+        d = up
     root = _git(d, ["rev-parse", "--show-toplevel"]).strip() if d else ""
     if not root:
         return 0
@@ -637,5 +641,25 @@ def main():
     return 2
 
 
+_DEADLINE_LOG = None
+
+
+def _arm_self_deadline(sec=None):
+    """自己期限（2026-12-09）: このフックが止まったら sec 秒で自分を終了する（終了コード1＝止めずに通す）。
+    親の Claude Code がフックを見捨てても Python のプロセスは残り、無限ループで CPU 1コアを3時間使い続けた事故の対策。
+    スレッドの時計（threading.Timer）は正規表現の実行中に動けないため faulthandler を使う。期限に達したときの
+    スタックは一時フォルダの claude_hook_timeouts.log に残す（黙って通ると守りが消えたことに気づけないため）。"""
+    global _DEADLINE_LOG
+    try:
+        import faulthandler
+        import tempfile
+        sec = sec or float(os.environ.get("CLAUDE_HOOK_DEADLINE_SEC") or 55)
+        _DEADLINE_LOG = open(os.path.join(tempfile.gettempdir(), "claude_hook_timeouts.log"), "a", encoding="utf-8")
+        faulthandler.dump_traceback_later(sec, exit=True, file=_DEADLINE_LOG)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
+    _arm_self_deadline()
     sys.exit(main())
