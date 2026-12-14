@@ -6,11 +6,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/pre_read_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre_read_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/pre_reinject_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre_reinject_guard.py\""
           }
         ]
       },
@@ -19,23 +19,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/pre_write_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre_write_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/pre_md_table_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre_md_table_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/pre_report_quality_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre_report_quality_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/jargon_glossary_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/jargon_glossary_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/heading_subject_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/heading_subject_guard.py\""
           }
         ]
       },
@@ -44,7 +44,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/pre_mail_search_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre_mail_search_guard.py\""
           }
         ]
       },
@@ -53,11 +53,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/summary_freshness_snapshot.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/summary_freshness_snapshot.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/report_format_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/report_format_guard.py\""
           }
         ]
       },
@@ -66,7 +66,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/asr_term_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/asr_term_guard.py\""
           }
         ]
       },
@@ -74,7 +74,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/context_budget_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/context_budget_guard.py\""
           }
         ]
       },
@@ -83,7 +83,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/deprecation_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/deprecation_guard.py\""
           }
         ]
       },
@@ -92,7 +92,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/near_duplicate_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/near_duplicate_guard.py\""
           }
         ]
       },
@@ -101,7 +101,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/model_tier_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/model_tier_guard.py\""
           }
         ]
       },
@@ -110,7 +110,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/topic_split_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/topic_split_guard.py\""
           }
         ]
       },
@@ -119,7 +119,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/md_date_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/md_date_guard.py\""
           }
         ]
       },
@@ -128,7 +128,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/pre_index_read_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre_index_read_guard.py\""
           }
         ]
       },
@@ -137,7 +137,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/feedback_carry_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/feedback_carry_guard.py\""
           }
         ]
       },
@@ -146,7 +146,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/bulk_scope_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/bulk_scope_guard.py\""
           }
         ]
       },
@@ -155,7 +155,16 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/good_example_gate.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/good_example_gate.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/console_window_guard.py\""
           }
         ]
       }
@@ -166,11 +175,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/post_bash_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/post_bash_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/bulk_scope_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/bulk_scope_guard.py\""
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/console_window_guard.py\""
           }
         ]
       },
@@ -179,7 +192,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/mermaid_figure_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/mermaid_figure_guard.py\""
           }
         ]
       },
@@ -188,7 +201,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/external_write_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/external_write_guard.py\""
           }
         ]
       },
@@ -197,7 +210,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/process_leak_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/process_leak_guard.py\""
           }
         ]
       },
@@ -206,11 +219,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/evidence_table_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/evidence_table_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/rating_recompute_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/rating_recompute_guard.py\""
           }
         ]
       },
@@ -218,7 +231,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/response_length_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/response_length_guard.py\""
           }
         ]
       }
@@ -228,139 +241,143 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/session_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/session_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/review_gate.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/review_gate.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/notfound_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/notfound_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/unverified_identifier_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/unverified_identifier_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/countermeasure_gate.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/countermeasure_gate.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/mermaid_figure_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/mermaid_figure_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/file_index_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/file_index_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/external_write_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/external_write_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/premise_recommendation_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/premise_recommendation_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/summary_freshness_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/summary_freshness_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/response_length_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/response_length_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/deprecation_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/deprecation_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/delegation_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/delegation_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/near_duplicate_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/near_duplicate_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/baseline_omission_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/baseline_omission_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/paste_row_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/paste_row_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/report_render_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/report_render_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/inbox_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/inbox_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/infeasibility_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/infeasibility_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/scope_coverage_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/scope_coverage_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/stated_state_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/stated_state_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/claim_consistency_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/claim_consistency_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/request_ledger_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/request_ledger_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/browser_tab_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/browser_tab_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/batch_verify_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/batch_verify_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/external_state_claim_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/external_state_claim_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/pre_index_read_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre_index_read_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/plain_language_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/plain_language_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/feedback_carry_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/feedback_carry_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/ja_quality_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ja_quality_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/deferred_action_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/deferred_action_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/push_link_report_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/push_link_report_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/verification_design_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/verification_design_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/good_example_gate.py --stop"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/good_example_gate.py\" --stop"
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/claim_evidence_guard.py\""
           }
         ]
       }
@@ -370,23 +387,23 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/reqspec_gate.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/reqspec_gate.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/response_length_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/response_length_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/inbox_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/inbox_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/request_ledger_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/request_ledger_guard.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/feedback_carry_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/feedback_carry_guard.py\""
           }
         ]
       }
@@ -396,11 +413,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/session_start_freshness.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/session_start_freshness.py\""
           },
           {
             "type": "command",
-            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" .claude/hooks/feedback_carry_guard.py"
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/feedback_carry_guard.py\""
           }
         ]
       }
