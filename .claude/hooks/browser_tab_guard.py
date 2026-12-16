@@ -97,6 +97,7 @@ READONLY = re.compile(r"^\s*(?:cat|head|tail|less|grep|rg|sed\s+-n|ls|find|wc|ty
 PAGE_OUT = re.compile(r"^- Page URL: |^### Open tabs|^### Page\b", re.M)
 FAILED = re.compile(r"(?i)timed? ?out|no response for|^\s*(?:###\s*)?Error\b|\bTool \S+ failed|not connected")
 SHELL_TOOLS = ("Bash", "PowerShell")
+INLINE_CODE = re.compile(r"\s-[ce]\s+(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')", re.S)
 HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1[ \t]*(?=\n|$)|@'\r?\n.*?\n'@", re.S)
 
 
@@ -169,6 +170,7 @@ def shell_calls(cmd, result=None):
     A bridge start/restart/kill is returned as (SH+"__reset", {}, None)."""
     out = []
     cmd = HEREDOC.sub("", cmd or "")          # a script's text being written is not a call
+    cmd = INLINE_CODE.sub(" -c ''", cmd)      # nor is code given inline (python -c "...", node -e '...')
     for seg in _split(cmd):
         if READONLY.match(seg):
             continue
