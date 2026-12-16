@@ -261,6 +261,15 @@ def pop_deferred(ev):
     return DEFER_HEAD + u"\n" + u"\n".join(lines)
 
 
+# Hooks whose pushback is about something still running on the user's machine, not about the
+# text of the answer: carrying it to the next prompt leaves the harm in place until then. WHY
+# (2026-12-16, user: 「大量のChromeのタブが開きっぱなしになっていて、異常にPCが重くなっています」
+# 「終わったら閉じるように指示したのに、なんで直ってないんですか？」): rule 0 deferred
+# browser_tab_guard 6 times after a final answer (3 never delivered) and the tabs stayed open.
+# These hooks still block once per instruction and are still held while own background work runs.
+NO_DEFER = {"browser_tab_guard"}
+
+
 def decide(hook, ev, data=None):
     """True = let the block through (and remember it); False = suppress (or carry it over)."""
     tp = ev.get("transcript_path")
@@ -278,7 +287,7 @@ def decide(hook, ev, data=None):
         import response_length_guard as g
         import answer_precheck as ap
         rows = g.read_rows(tp, need_boundary=True)
-        if ap.passed(tp, ev.get("session_id"), rows=rows, exact=True):
+        if hook not in NO_DEFER and ap.passed(tp, ev.get("session_id"), rows=rows, exact=True):
             # The PASSED answer is the instruction's final answer: it also closes the round, so a
             # message written after it (a hook outside stop_once re-opened the turn) is not pushed
             # back either unless new work follows.
@@ -308,7 +317,7 @@ def decide(hook, ev, data=None):
         final = rows is not None and _has_final(rows)
     except Exception:
         final = False
-    if final:
+    if final and hook not in NO_DEFER:
         try:
             with io.open(os.path.join(d, "_round.json"), encoding="utf-8") as f:
                 rd = json.load(f)

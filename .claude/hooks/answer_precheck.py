@@ -404,6 +404,7 @@ HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n.*?\n\1[ \t]*(?=\n|$)", r
 PRECHECK_SEG = re.compile(r"^\s*(?:\S*python[\d.]*(?:\.exe)?|py)\s+[^\n]*answer_precheck\.py\b")
 QUIET_TOOLS = {"Read", "Grep", "Glob", "ToolSearch", "TodoWrite", "TaskList", "TaskGet",
                "mcp__playwright-ext__browser_tabs", "mcp__playwright__browser_tabs",
+               "mcp__playwright-ext__browser_handle_dialog", "mcp__playwright__browser_handle_dialog",
                "mcp__claude-in-chrome__tabs_close_mcp", "mcp__claude-in-chrome__tabs_context_mcp"}
 
 
