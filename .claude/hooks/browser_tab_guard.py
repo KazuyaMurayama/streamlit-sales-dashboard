@@ -474,7 +474,7 @@ REASON = ("【ブラウザのタブ閉じ忘れ】このターンで Playwright�
           "ユーザー指示（2026-10-24・全リポ）「一通りタスクが終わり報告が終わったら閉じるように」、"
           "2026-12-16「大量のChromeのタブが開きっぱなしになっていて、異常にPCが重くなっています」。"
           "今すぐ、自分が開いたタブを閉じること。playwright-ext（本人の Chrome）は browser_tabs の action=\"close\"。"
-          "閉じる前に list を呼ばない（全部閉じた後の list は about:blank のタブを新しく開く・2026-12-16 実測）。"
+          "閉じた後に確かめるための list を呼ばない（全部閉じた後の list は about:blank のタブを新しく開く・2026-12-16 実測、2026-12-18 に1枚が3.5時間残った）。"
           "beforeunload の確認が出るページは browser_run_code_unsafe で "
           "`async (page) => { page.once('dialog', d => d.accept().catch(() => {})); await page.close({ runBeforeUnload: true }); }` "
           "を使うか、close の後に browser_handle_dialog（accept: true）で閉じる。"
@@ -487,7 +487,7 @@ REASON_AFTER_FINAL = (
     "（開いた %d 枚・閉じた %d 枚。サブエージェントと Bash/PowerShell 経由の操作も数えた）。"
     "依頼者 2026-12-16「大量のChromeのタブが開きっぱなしになっていて、異常にPCが重くなっています」。"
     "browser_tabs の action=\"close\" で自分が開いたタブを閉じ（応答が止まったら browser_handle_dialog の accept: true）、"
-    "文章は1字も書かずに終える（回答の再掲・追記・「閉じました」もしない。閉じる前に list を呼ばない）。"
+    "文章は1字も書かずに終える（回答の再掲・追記・「閉じました」もしない。閉じた後に確かめるための list を呼ばない）。"
     "ブリッジ経由なら同じ close をブリッジで呼ぶ。閉じられないタブは次の依頼の回答で1行触れる。")
 FINAL_LOOK = re.compile(u"(\\|\\s*成果物\\s*\\||留保\\**\\s*[:：]|Next Action|^#+\\s*結論|^\\*\\*結論)", re.M)
 LEDGER_DIR = os.path.join(os.path.expanduser("~"), ".claude", "state", NAME + "_left")
@@ -503,16 +503,18 @@ def load_left(sid, key):
     try:
         with open(_ledger(sid), encoding="utf-8") as f:
             d = json.load(f)
-        return {} if d.get("key") == key else dict(d.get("left_prev") or {}, **(d.get("left") or {}))
+        if d.get("key") == key:   # Fable 2026-12-18 M3: a later Stop of the same instruction
+            return dict(d.get("start") or {})
+        return dict(d.get("left_prev") or {}, **(d.get("left") or {}))
     except Exception:
         return {}
 
 
-def save_left(sid, key, left, prev):
+def save_left(sid, key, left, prev, start=None):
     try:
         os.makedirs(LEDGER_DIR, exist_ok=True)
         with open(_ledger(sid), "w", encoding="utf-8") as f:
-            json.dump({"key": key, "left": left, "left_prev": prev}, f)
+            json.dump({"key": key, "left": left, "left_prev": prev, "start": start or {}}, f)
     except Exception:
         pass
 
@@ -560,7 +562,7 @@ def main():
     hit = decide(calls, prompt, final, {k: v for k, v in start.items() if k in used})
     if not precheck:
         left = {h[0]: h[4] for h in (hit or [])}
-        save_left(sid, key, left, {k: v for k, v in start.items() if k not in used})
+        save_left(sid, key, left, {k: v for k, v in start.items() if k not in used}, start)
     if not hit:
         return
     if not (once or precheck):

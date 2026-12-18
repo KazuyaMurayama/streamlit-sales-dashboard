@@ -266,8 +266,34 @@ def pop_deferred(ev):
 # (2026-12-16, user: 「大量のChromeのタブが開きっぱなしになっていて、異常にPCが重くなっています」
 # 「終わったら閉じるように指示したのに、なんで直ってないんですか？」): rule 0 deferred
 # browser_tab_guard 6 times after a final answer (3 never delivered) and the tabs stayed open.
-# These hooks still block once per instruction and are still held while own background work runs.
+# These hooks are still held while own background work runs. They may block again in the same
+# instruction, up to NO_DEFER_MAX times, but only when the finding changed (a fix attempt made
+# progress or made it worse); the same reason twice ends it, so a tab that cannot be closed does
+# not loop. WHY (2026-12-18, user: 「今もまだ、つかってないタブひらいているのでは？」): a session closed
+# its last tab after the one block, then called list, which reopened about:blank, and the second
+# Stop was muted by the once-per-instruction rule; the blank tab stayed open for 3.5 hours.
 NO_DEFER = {"browser_tab_guard"}
+NO_DEFER_MAX = 3
+
+
+def _reason_of(data):
+    """The finding of a block: server names and tab counts when the reason has them (Fable
+    2026-12-18 M1: the full text also switches between the before/after-final templates and the
+    orphan sentence while the tabs stay the same, which re-blocked 3 times without progress)."""
+    try:
+        r = (json.loads((data or b"").decode("utf-8", "replace").strip()).get("reason") or "").strip()
+    except Exception:
+        return ""
+    nums = re.findall(u"(\\d+) \u679a", r)          # N 枚
+    srv = re.findall(u"Playwright\uff08([^\uff09]+)\uff09", r)
+    return (u"|".join(srv) + u"#" + u",".join(nums)) if nums else r
+
+
+def _n(v):
+    try:
+        return int(v)
+    except Exception:
+        return 1 if v else 0   # Fable L2: an odd value must not let every block through
 
 
 def decide(hook, ev, data=None):
@@ -302,7 +328,10 @@ def decide(hook, ev, data=None):
             st = json.load(f)
     except Exception:
         st = {}
-    if st.get("key") == key and st.get("blocked"):
+    reason = _reason_of(data)
+    again = st.get("key") == key and st.get("blocked")
+    if again and not (hook in NO_DEFER and _n(st.get("blocked")) < NO_DEFER_MAX
+                      and reason and reason != st.get("reason")):
         _log(hook, sid, "already_blocked")
         return False
     if pending:
@@ -310,7 +339,9 @@ def decide(hook, ev, data=None):
         # pending set is held only once (Fable S1b: a task that never notifies must not mute the hook).
         ps = ",".join(sorted(pending))
         if not (st.get("key") == key and st.get("held") == ps):
-            _save(d, p, {"key": key, "held": ps, "t": int(time.time())})
+            keep = {k: st[k] for k in ("blocked", "reason") if k in st} if st.get("key") == key else {}
+            # Fable 2026-12-18 M2: overwriting dropped blocked/reason, so the cap never applied
+            _save(d, p, dict(keep, key=key, held=ps, t=int(time.time())))
             _log(hook, sid, "pending")
             return False
     try:
@@ -329,7 +360,8 @@ def decide(hook, ev, data=None):
         _defer(d, key, hook, data or b"")
         _log(hook, sid, "deferred")
         return False
-    _save(d, p, {"key": key, "blocked": 1, "t": int(time.time())})
+    n = _n(st.get("blocked")) + 1 if again else 1
+    _save(d, p, {"key": key, "blocked": n, "reason": reason, "t": int(time.time())})
     return True
 
 
