@@ -1563,7 +1563,7 @@ def cg_targets(cmd, cwd):
             r = _cg_root(_cg_path(t, cwd) if t != cwd else cwd)
             if r and r not in roots:
                 roots.append(r)
-    if not roots:
+    if not roots and any("$" in t for t in explicit):
         # リポを並べたフォルダで for d in */; do git -C "$d" commit … のように回す形: 直下のリポを全部見る（最大80）
         for t in explicit + [cwd]:
             p = _cg_path(t, cwd) if t != cwd else cwd
@@ -1629,6 +1629,12 @@ def commit_gate(ev):
     bk_set_transcript(ev.get("transcript_path"))
     if not roots:
         if kind != "strict":
+            return 0
+        # git init && git commit のように、この同じコマンドで作るリポ（行き先がまだ無い）で、.md を持ち込む語が無ければ
+        # 検査する文書が無い。.md の名前がコマンドにあれば止める（cp bad.md new/ && git -C new commit の形）
+        pend = [t for t in re.findall(r"(?:\bcd|-C|Set-Location|pushd)\s+[\"']?([^\"'\s;&|]+)", cmd)
+                if (lambda p: p and "$" not in p and not os.path.exists(p))(_cg_path(t, cwd))]
+        if pend and not re.search(r"\.(?:md|markdown)\b", cmd, re.I):
             return 0
         msg = ("report_render_guard（commit 時）: git commit の行き先のリポが分からないので止めた（本を挙げる行のリンクの検査を"
                "黙って飛ばさないため）。git -C <リポの絶対パス> commit … の形で実行し直す。")
