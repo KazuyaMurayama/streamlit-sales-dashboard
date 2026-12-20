@@ -156,6 +156,10 @@
           {
             "type": "command",
             "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/good_example_gate.py\""
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/report_render_guard.py\" --commit-gate"
           }
         ]
       },
