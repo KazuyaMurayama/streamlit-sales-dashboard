@@ -645,7 +645,11 @@ def wide_code_blocks(text):
 #   置き場: リポ直下の _reference・benchmark・raw・transcripts・fixtures・vendor の下（他人の文章の写し）は見ない。
 #     outputs/raw/ のような下位のフォルダは見る。
 # 止める場所: Stop（このターンで自分が書いた文書の、ターン開始時点の版に無い行）と、git commit の直前（--commit-gate。
-#   ステージした .md の、HEAD の版に無い行。書いた人がサブエージェント・スクリプトでも効く）。
+#   commit するリポの作業ツリーの .md（変更・未追跡・ステージした版）の、HEAD の版に無い行。書いた人が誰でも効く）。
+# 第3版（2026-12-20 Fable 再検証）: 飾りの無い一覧「1. 題（著者、出版社 年）」・【題】・「**題** — 著者」・本の節の地の文の
+#   『題』（出版社 年）、2行以上が「題（出版社 年）」の形の列（見出し・列名に関係なく）も本とみなす。リンク先は検索結果・
+#   短縮 URL・トップページ・Wikipedia・GitHub 等を認めず、リンクの文字は書名の半分以上を覆う。booklink-ok の引用は
+#   transcript の依頼者の発言（サブエージェントなら親のセッション）に実在する文字列だけ効く。
 # 較正・攻撃検証の記録は CHANGELOG 2026-12-20 と tests/test_booklink.py。
 # 残る穴: リンク先が本のページか・実在するか・書名と一致するかは見ない（書誌 API は 2026-12-20 に国立国会図書館
 #   OpenSearch・Google Books とも初回の問い合わせで 429）。散文の地の文で挙げる書名、本の節の外で年・出版社の無い
@@ -659,9 +663,9 @@ CITE_WORDS = re.compile(
     r"citations?|works\s+cited|notes?)$", re.I)
 _BK_HNUM = re.compile(r"^(?:§\s*)?(?:付録\s*)?[0-9０-９A-Za-z]+(?:[.\-－][0-9０-９]+)*[.．)）]?\s+|^第\s*\d+\s*[章節]\s*")
 TITLE_COL_WORD = re.compile(r"書名|書籍|図書(?!館)|著書|書目|必読書|推薦書|参考書|名著|^本$|本の(?:題名|タイトル|名前)|おすすめ本|推薦本|"
-                            r"読む本|\bbooks?\b", re.I)
+                            r"読む本|一冊|^冊$|\bbooks?\b", re.I)
 TITLE_COL_BOOK = re.compile(r"^(?:タイトル|題名|題|作品名?|名称|名前|title|work|文献|資料|古典)$", re.I)
-AUTHOR_COL = re.compile(r"著者|作者|編者|訳者|翻訳|出版社|版元|author|publisher|translator", re.I)
+AUTHOR_COL = re.compile(r"著者|作者|編者|訳者|翻訳|出版社|版元|書いた人|筆者|author|publisher|translator", re.I)
 # 論文・規格の表（掲載誌・DOI・研究デザインの列がある）は、列名に「書名」等が無ければ本の一覧とみなさない（2026-12-20 第2版の較正）
 PAPER_COL = re.compile(r"雑誌|掲載|journal|pmid|doi|研究|デザイン|対象|^n$|n数|効果量|サンプル|会議|venue|規格|標準", re.I)
 # 論文・記事を挙げる行（本でない）: 誌名・巻号・DOI
@@ -688,7 +692,23 @@ _BK_ITALIC = re.compile(r"(?<![*\w])[*_](?![*_\s])[^*_\n]{3,120}?(?<![\s*_])[*_]
 _BK_YEAR = re.compile(r"(?<![\d\-/.])(?:1[5-9]|20)\d{2}(?!\d|[\-/.]\d|年\d{1,2}月)")  # 2026-12-14 のような日付は年に数えない
 _BK_PUB = re.compile(r"書房|出版|書店|新書|文庫|新社|(?<![会入神])社(?=[ 、,，）)]|$)|プレス|ブックス|\bpress\b|\bbooks\b|publishing"
                      r"|(?:著|訳|編)(?=[ 、,，）)]|$)|監訳|編著", re.I)
-_BK_HEADPHRASE = re.compile(r"^(?:\*\*|__)([^*_\n]{1,80})(?:\*\*|__)|^「([^」\n]{1,80})」|^『([^』\n]{1,80})』")
+_BK_HEADPHRASE = re.compile(r"^(?:\*\*|__)([^*_\n]{1,80})(?:\*\*|__)|^「([^」\n]{1,80})」|^『([^』\n]{1,80})』|^【([^】\n]{1,80})】")
+# 第3版（2026-12-20 Fable 再検証の重大3）: 本の節の項目は、書名の後ろの（…）か区切りの後に著者名らしい語があれば本の行。
+#   著者名らしい語 = カタカナ2字以上（・＝区切り可）／英字の人名／「…著・訳・編・監修・ほか・他」で終わる12字以内
+_BK_NAME = re.compile(r"^(?:[A-Z](?:[a-zA-Z.'\-]+|\.)(?:[ ,]+(?:[A-Z][a-zA-Z.'\-]*|et al\.?|&|and))*|"
+                      r"(?:[A-Z][.・]\s?)*[ァ-ヴー]{2,}(?:[・=＝ ][ァ-ヴー]{1,})*(?:\s?(?:他|ほか|著|訳|編))?|.{1,12}?(?:著|訳|編|監修|ほか|他))$")
+# 書名＋（…）の形：（）の中に出版社・年・著者名らしい語
+_BK_TITLE_PAREN = re.compile(r"^([^（(。:：、\n]{1,60}?)\s*[（(]([^）)\n]{1,80})[）)]")
+# 書名＋（…）の後ろ：無いか、区切り（— : ／ |）で説明が続く。「、」・助詞で文が続くなら文の中の語（「執筆年（1513年）、…」）
+_BK_AFTER_OK = re.compile(r"^\s*(?:$|[—–\-―:：／/｜|]|\*\*\s*$)")
+# 第3版（重大4・中2）: リンク先として認めない URL。短縮 URL（行き先が見えない）、検索・結果の一覧、本のページでない場所
+_BK_SHORT_HOST = re.compile(r"(?:^|\.)(?:bit\.ly|amzn\.to|amzn\.asia|a\.co|t\.co|goo\.gl|g\.co|tinyurl\.com|ow\.ly|is\.gd|buff\.ly|"
+                            r"lnkd\.in|x\.gd|rebrand\.ly|cutt\.ly|shorturl\.at|t\.ly|bitly\.com|tiny\.cc|s\.id|v\.gd)$", re.I)
+_BK_OFF_HOST = re.compile(r"(?:^|\.)(?:wikipedia\.org|wikimedia\.org|wikidata\.org|github\.com|gitlab\.com|youtube\.com|youtu\.be|"
+                          r"twitter\.com|x\.com|facebook\.com|instagram\.com|bing\.com|duckduckgo\.com|search\.yahoo\.co\.jp|"
+                          r"search\.yahoo\.com|scholar\.google\.[a-z.]+|(?:www\.)?google\.[a-z.]+)$", re.I)
+_BK_SEARCH_PATH = re.compile(r"(?:^|/)(?:s|search|searches|find|results?|query|kensaku|sch|websearch|search\.\w+)(?:/|$)", re.I)
+_BK_SEARCH_QUERY = re.compile(r"(?:^\?|&)(?:q|k|kw|keywords?|query|search|searchword|field-keywords|word|words|any|title)=", re.I)
 _BK_BAD_HOST = re.compile(r"(?:^|\.)(?:example\.(?:com|org|net|jp)|localhost|127\.0\.0\.1|[^.]+\.(?:test|example|invalid|local))$", re.I)
 BOOK_SKIP_DIRS = frozenset(("_reference", "benchmark", "benchmarks", "raw", "transcripts", "transcript", "fixtures", "vendor"))
 BK_HEAD_POS = 60  # 項目の先頭からこの字数以内に『』がある＝その本を挙げる項目
@@ -703,9 +723,15 @@ def _bk_url_ok(u):
     if not m:
         return False
     host = m.group(1).split("@")[-1].split(":")[0]
-    if not host or "." not in host or _BK_BAD_HOST.search(host):
+    if not host or "." not in host or _BK_BAD_HOST.search(host) or _BK_SHORT_HOST.search(host):
         return False
-    return m.group(2).strip("/") != "" or bool(m.group(3) and len(m.group(3)) > 1)
+    if _BK_OFF_HOST.search(host) and not re.match(r"books\.google\.", host, re.I):
+        return False
+    path = m.group(2).strip("/")
+    # 第3版: トップページ＋ダミーのクエリ（/?n=1）・検索の結果（/s?k=・/search?q=）は本のページでない
+    if not path or _BK_SEARCH_PATH.search("/" + path) or _BK_SEARCH_QUERY.search(m.group(3) or ""):
+        return False
+    return True
 
 
 def _bk_links(s, refdefs):
@@ -752,6 +778,7 @@ def _bk_titles_in(s):
 
 def _bk_cell_titles(cell):
     """書名の列のセルの書名の並び：『』があればその中身、無ければ ／ / ; で区切り、括弧の前まで。"""
+    cell = _BK_MDLINK.sub(lambda m: " " if _BK_GENERIC_LT.match(_bk_plain(m.group(1)).strip()) else m.group(0), cell)
     plain = _BK_BARE.sub(" ", _BK_AUTOLINK.sub(" ", _bk_plain(cell)))  # URL の / で書名を割らない
     t = _bk_titles_in(plain)
     if t:
@@ -760,17 +787,24 @@ def _bk_cell_titles(cell):
     return [x for x in segs if _bk_norm(x)]
 
 
+_BK_GENERIC_LT = re.compile(r"^(?:書誌|書誌情報|書誌ページ|リンク|link|購入|購入ページ|詳細|出版社|版元|公式|amazon|honto|楽天ブックス|"
+                            r"紀伊國屋|hanmoto|版元ドットコム|ndl|cinii|url|ページ|page|→|↗|🔗)$", re.I)
+
+
 def _bk_count(titles, links, used):
     """書名のうち、効くリンクが掛かっている数。links は [(表示文字, URL)]、used は既に使った URL の集合（更新する）。"""
-    n, left = 0, [_bk_norm(t) for t in titles]
+    n, left = 0, [_bk_norm(re.sub(r"^\s*(?:\[\d+\]\s*)+", "", t)) for t in titles]
     for txt, url in links:
         if not _bk_url_ok(url) or url.rstrip("/") in used:
             continue
+        if txt is not None and _BK_GENERIC_LT.match(_bk_plain(txt).strip()):
+            txt = None  # [書誌](URL) は裸の URL と同じ
         if txt is None:  # 裸の URL・<http…>: 1冊ぶん
             hit = 0 if left else None
         else:
             k = _bk_norm(txt)
-            hit = next((i for i, t in enumerate(left) if k and t and (k in t or t in k)), None)
+            # 第3版（中3）: 書名の1字だけのリンクは不可。リンクの文字が書名の半分以上を覆うか、書名を含む
+            hit = next((i for i, t in enumerate(left) if k and t and (t in k or (k in t and 2 * len(k) >= len(t)))), None)
         if hit is None:
             continue
         used.add(url.rstrip("/"))
@@ -785,6 +819,64 @@ def _bk_cite_head(title):
     return bool(CITE_WORDS.match(t))
 
 
+# 第3版（中1）: booklink-ok の引用は、依頼者の発言（transcript の user の文）に実際にある文字列でなければ効かない。
+#   サブエージェントの transcript の user は親の Claude が書いた依頼文なので、親のセッションの transcript を読む。
+#   transcript が読めない・引用が見つからない＝印は効かない（安全側）。
+_BK_TRANSCRIPT = [None, None]  # [パス, 読んだ発言の並び（遅延）]
+
+
+def bk_set_transcript(path):
+    _BK_TRANSCRIPT[0], _BK_TRANSCRIPT[1] = path, None
+
+
+def _bk_qnorm(s):
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", s or ""))
+
+
+def _bk_requester_texts():
+    if _BK_TRANSCRIPT[1] is not None:
+        return _BK_TRANSCRIPT[1]
+    out, p = [], _BK_TRANSCRIPT[0]
+    if p:
+        m = re.match(r"^(.*)[\\/]subagents[\\/][^\\/]+$", p)
+        if m:
+            p = m.group(1) + ".jsonl"
+        try:
+            with io.open(p, encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    if '"user"' not in ln:
+                        continue
+                    try:
+                        o = json.loads(ln)
+                    except Exception:
+                        continue
+                    if o.get("type") != "user" or o.get("isMeta") or o.get("isCompactSummary") or o.get("toolUseResult") is not None:
+                        continue
+                    c = (o.get("message") or {}).get("content")
+                    parts = [c] if isinstance(c, str) else [b.get("text") or "" for b in (c or [])
+                                                             if isinstance(b, dict) and b.get("type") == "text"]
+                    for t in parts:
+                        t = re.sub(r"<system-reminder>.*?</system-reminder>", " ", t, flags=re.S)
+                        if t.strip() and not t.lstrip().startswith("This session is being continued"):
+                            out.append(_bk_qnorm(t))
+        except Exception:
+            out = []
+    _BK_TRANSCRIPT[1] = out
+    return out
+
+
+def _bk_quote_ok(s):
+    texts = None
+    for q in _BK_QUOTE.finditer(s or ""):
+        k = _bk_qnorm(q.group(0)[1:-1])
+        if len(k) < 4:
+            continue
+        texts = _bk_requester_texts() if texts is None else texts
+        if any(k in t for t in texts):
+            return True
+    return False
+
+
 def _bk_ok_at(raw, i):
     """行 i（0始まり）の直前（空行1つまで）に、依頼者の発言を引用した booklink-ok があるか。"""
     for k in (i - 1, i - 2):
@@ -794,7 +886,7 @@ def _bk_ok_at(raw, i):
             break
         m = BOOKLINK_OK.search(raw[k])
         if m:
-            return bool(_BK_QUOTE.search(m.group(1)))
+            return _bk_quote_ok(m.group(1))
         if raw[k].strip():
             break
     return False
@@ -813,6 +905,37 @@ def _bk_html_tables(vis, inside):
         if len(rows) >= 2:
             out.append((s0, s0 + m.group(0).count("\n"), rows[0], rows[1:]))
     return out
+
+
+def _bk_meta(x):
+    """（…）の中身が本の手がかり（出版社・年・著者名らしい語）か。日付・時刻は年に数えない。"""
+    x = unicodedata.normalize("NFKC", x or "").strip()
+    if _BK_PUB.search(x):
+        return True
+    if _BK_YEAR.search(x) and not re.search(r"\d{4}-\d{1,2}|JST|\d{1,2}:\d{2}", x):
+        return True
+    return bool(_BK_NAME.match(re.split(r"[、,，/;；]", x)[0].strip()))
+
+
+def _bk_meta_after(pl, t):
+    """文の中の『t』の直後が（出版社・年・著者）＝その本を挙げている。"""
+    after = pl.split("『" + t + "』", 1)[-1].lstrip()
+    m = re.match(r"[（(]([^）)\n]{1,80})[）)]", after)
+    # 「『…』（徳間書店）の題で出た」のように（）の後ろが助詞なら文の中で触れているだけ
+    return bool(m and _bk_meta(m.group(1)) and not _BK_PARTICLE.match(after[m.end():].lstrip()))
+
+
+def _bk_cell_book_shape(cell, book):
+    """表のセルが「書名（出版社 年）」か『書名』の形か（第3版・重大4: 見出し・列名に関係なく本の表とみなす手がかり）。"""
+    pl = re.sub(r"^[^\w『「(（\[]{1,4}", "", _BK_BARE.sub(" ", _bk_plain(cell)).strip())
+    if not pl or "。" in pl:
+        return False
+    # 『題』だけ／『題』（出版社 年）／『題』／『題』 のセル。『題』の後ろに説明が続くセル（「🔥『…』自己完結レポート ― …」）は本の一覧でない
+    if re.match(r"^『[^』]{1,80}』\s*(?:$|[（(][^）)]*[）)]\s*$|[／/]\s*『)", pl):
+        return True
+    m = _BK_TITLE_PAREN.match(pl)
+    return bool(m and len(pl[m.end():].strip()) <= 2
+                and (_BK_PUB.search(unicodedata.normalize("NFKC", m.group(2))) or (book and _bk_meta(m.group(2)))))
 
 
 def _bk_sig(line, seen):
@@ -877,6 +1000,15 @@ def book_link_violations(text):
                 if _bk_norm(AUTHOR_COL.sub("", h)).strip("/・／,、&") and not re.search(r"順位|^no\.?$|^#$|年|評価|点|根拠|役割|向いて|理由|備考|メモ", h, re.I):
                     tcols = [c]
                     break
+        shape_col = False
+        if not tcols and not any(PAPER_COL.search(h) or NOT_BOOK_COL.search(h) for h in core):
+            # 第3版（重大4）: 2行以上が「題（出版社 年）」か『題』の形の列は、見出し・列名に関係なく書名の列
+            for c, h in enumerate(core):
+                if LINK_COL.search(h) or re.search(r"順位|^no\.?$|^#$|評価|点数|根拠|理由|備考|メモ", h, re.I):
+                    continue
+                if sum(1 for cells in rows if c < len(cells) and _bk_cell_book_shape(cells[c], book)) >= 2:
+                    tcols, shape_col = [c], True  # 形で見つけた列は、その形のセルの行だけを見る
+                    break
         lcols = [c for c, h in enumerate(core) if LINK_COL.search(h)]
         used = set()
         for r, cells in enumerate(rows):
@@ -884,6 +1016,8 @@ def book_link_violations(text):
             for c in tcols:
                 cell = cells[c] if c < len(cells) else ""
                 if _BK_EMPTY.match(_bk_plain(cell)) or re.match(r"^[\d\s.,%冊件位]*(?:[(（].*)?$", _bk_plain(cell)):
+                    continue
+                if shape_col and not _bk_cell_book_shape(cell, book):
                     continue
                 titles = _bk_cell_titles(cell)
                 if not titles:
@@ -937,6 +1071,12 @@ def book_link_violations(text):
         item, label = _BK_ITEM.match(ln), _BK_LABEL.match(ln)
         m = item or label
         if not m:
+            # 第3版（重大3）: 本の節の地の文で『書名』（出版社 年）の形で挙げた本
+            if book and not PAPER_LINE.search(ln):
+                pl = _bk_plain(ln)
+                titles = [t for t in _bk_titles_in(pl) if _bk_meta_after(pl, t)]
+                if titles and _bk_count(titles, _bk_links(ln, refdefs), used_list) < len(titles) and not _bk_ok_at(raw, i):
+                    add(i, "本の節の文で挙げた本（%d冊）" % len(titles), ln)
             continue
         rest_raw = ln[m.end():]
         rest = _bk_plain(rest_raw)
@@ -955,12 +1095,24 @@ def book_link_violations(text):
             hp = _BK_HEADPHRASE.match(rest_raw.strip())
             after = rest_raw.strip()[hp.end():].lstrip() if hp else ""
             # 「**著者名**: 解説」は解説の行（2026-12-20 較正: 欠陥版の「**バーネット他**: …」）。書名の句の直後は（・—・行末
-            if hp and "。" not in hp.group(0) and not after[:1] in (":", "：") and (_BK_YEAR.search(rest) or _BK_PUB.search(rest)):
+            # 第3版（重大3）: 年・出版社が無くても、書名の句の直後（— ・（ の後）が著者名らしい語なら本の行
+            who, tail = "", ""
+            if hp:
+                wm = re.match(r"^[—–\-―ー\s　]*[（(]?\s*([^（()）、,，。:：/／]*)\s*[）)]?(.*)$", _bk_plain(after))
+                who, tail = (wm.group(1).strip(), wm.group(2)) if wm else ("", "")
+            name_ok = bool(who and _BK_NAME.match(who) and not _BK_PARTICLE.match(tail.lstrip()) and not tail.lstrip().startswith("、"))
+            if hp and "。" not in hp.group(0) and not after[:1] in (":", "：") and (
+                    _BK_YEAR.search(rest) or _BK_PUB.search(rest) or name_ok):
                 titles = [next(x for x in hp.groups() if x)]
             else:
                 it = _BK_ITALIC.search(_W_LINK.sub("", unicodedata.normalize("NFKC", rest_raw).replace("**", "")))
+                tp = _BK_TITLE_PAREN.match(rest.strip())
                 if it and it.start() <= BK_HEAD_POS and _BK_YEAR.search(rest):
                     titles = [it.group(0)[1:-1]]
+                elif (not hp and tp and _bk_meta(tp.group(2)) and _bk_norm(tp.group(1)) and _BK_AFTER_OK.match(rest.strip()[tp.end():])
+                      and not re.match(r"^(?:参考|出典|備考|注|例|補足|根拠|理由|方法|手順|対象|期間|費用)\s*$", tp.group(1).strip())):
+                    # 第3版（重大3）: 飾りの無い「1. 夜と霧（フランクル、みすず書房 2002）」
+                    titles = [tp.group(1).strip()]
         elif book and label and not item and re.search(r"書|本|著", label.group(1)) and "/" in rest:
             titles = [x for x in (re.split(r"[（(]", s, maxsplit=1)[0].strip() for s in rest.split("/")) if _bk_norm(x)]
         if not titles:
@@ -1196,6 +1348,7 @@ def _runs_git_commit(cmd):
 def on_stop(ev):
     if ev.get("stop_hook_active") or nd is None:
         return
+    bk_set_transcript(ev.get("transcript_path"))  # booklink-ok の引用を依頼者の発言と照合する
     deadline = time.time() + TIME_BUDGET
     since, calls = (None, [])
     if ev.get("transcript_path"):
@@ -1328,10 +1481,21 @@ def on_stop(ev):
 # WHY: Stop の検査は「このターンで Claude 自身が書いた」文書しか止めない。依頼者の本体レポートはサブエージェントや
 #   スクリプトが書くことがあり（2026-12-20 Fable 攻撃検証 中2: SubagentStop の登録0）、その経路では止まらなかった。
 #   commit の直前なら、書いた人が誰でも、ステージした版を HEAD の版と比べられる（cite_gate と同じ系統）。
-# 不変条件: git commit でステージされる .md（-a / --all なら変更済みの追跡ファイルも）の I の違反のうち、HEAD の版に無い行の
+# 不変条件（第2版。第3版で下のとおり作業ツリーの全部に広げた）: git commit でステージされる .md の I の違反のうち、HEAD の版に無い行の
 #   違反があれば commit を止める（終了コード 2・stderr）。触れていない既存の違反は止めない。
-_CG_CD = re.compile(r"^\s*(?:cd|Set-Location|sl|pushd)\s+(?:-LiteralPath\s+|-Path\s+)?[\"']?([^\"';&|]+?)[\"']?\s*(?:&&|;|\|\|)")
-_CG_C = re.compile(r"\bgit(?:\.exe)?[\"']?\s+(?:-c\s+\S+\s+)*-C\s+[\"']?([^\"'\s]+)")
+# 第3版（2026-12-20 Fable 再検証の重大1・2・中4）:
+#   ・同じコマンドの中の git add → git commit（PreToolUse の時点ではまだステージされていない）・bash -c・python から・
+#     git の別名でも止めるため、ステージした版ではなく作業ツリーの全部（変更・追加・未追跡の .md と、ステージした版）を
+#     HEAD の版と比べる。誰が書いた行でも、HEAD に無い行の違反があれば止める。
+#   ・commit 先のリポ: cd / Set-Location / pushd / git -C / --git-dir / --work-tree の行き先（引用符・空白・Git Bash の
+#     /c/… ・同じコマンドの中の変数 R=…; $R を解く）。見つからなければコマンドの中の絶対パスと cwd のリポ。
+#     git commit を実行するのにリポが分からなければ止める（黙って通さない）。
+#   ・git core.hooksPath の pre-commit は採らない: 51 リポのうち Soulful-Content が既に core.hooksPath=.githooks を使っており
+#     一律に設定すると壊す・.git/config は版管理されず配布を確かめられない（2026-12-20 実測）。
+_CG_WORD = re.compile(r"\bcommit\b", re.I)
+_CG_TOK = re.compile(r"(?:[^\s\"']+|\"[^\"]*\"|'[^']*')+")
+_CG_ASSIGN = re.compile(r"(?:^|[;&|\s(])(?:export\s+|set\s+)?\$?(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s;&|]+)")
+_CG_DIRCMD = re.compile(r"^(?:cd|Set-Location|sl|pushd|chdir|-C|--git-dir|--work-tree|-LiteralPath|-Path)$", re.I)
 
 
 def _cg_git(root, *a):
@@ -1343,49 +1507,167 @@ def _cg_git(root, *a):
     return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else None
 
 
+def _cg_path(tok, cwd):
+    t = os.path.expanduser(tok.strip().strip("\"'").rstrip(")"))
+    t = re.sub(r"^\$(?:HOME|\{HOME\}|env:USERPROFILE)", os.path.expanduser("~").replace("\\", "/"), t, flags=re.I)
+    m = re.match(r"^/([a-zA-Z])(/.*)?$", t)
+    if m and not os.path.exists(t):
+        t = m.group(1).upper() + ":" + (m.group(2) or "/")
+    if not t or t.startswith("-"):
+        return None
+    return t if os.path.isabs(t) else os.path.join(cwd, t)
+
+
+def _cg_root(p):
+    if not p:
+        return None
+    d = p.rstrip("/\\")
+    if os.path.basename(d).lower() == ".git":
+        d = os.path.dirname(d)
+    for _ in range(3):
+        if os.path.isdir(d):
+            break
+        d = os.path.dirname(d)
+    if not os.path.isdir(d):
+        return None
+    r = (_cg_git(d, "rev-parse", "--show-toplevel") or "").strip()
+    return os.path.normcase(os.path.abspath(r)) if r else None
+
+
+def cg_targets(cmd, cwd):
+    """(実行するか: "strict"|"loose"|None, [リポの根]) 。strict=git commit を実行する形、loose=commit の語と git がある。"""
+    vars_ = {}
+    for m in _CG_ASSIGN.finditer(cmd):
+        vars_[m.group(1)] = m.group(2).strip("\"'")
+    def sub(x):
+        return re.sub(r"\$\{?(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}?", lambda m: vars_.get(m.group(1), m.group(0)), x)
+    s2 = sub(cmd)
+    toks = [re.sub(r"[\"']", "", m.group(0)) for m in _CG_TOK.finditer(s2)]
+    explicit, loose_paths = [], []
+    for i, t in enumerate(toks):
+        bare = t.lstrip("(")
+        kv = re.match(r"^--(?:git-dir|work-tree)=(.+)$", bare)
+        if kv:
+            explicit.append(kv.group(1))
+        elif _CG_DIRCMD.match(bare) and i + 1 < len(toks):
+            explicit.append(toks[i + 1])
+        elif re.match(r"^(?:[A-Za-z]:[\\/]|/[a-zA-Z]/|~[\\/])", bare):
+            loose_paths.append(bare)
+    roots = []
+    for t in explicit:
+        r = _cg_root(_cg_path(t, cwd))
+        if r and r not in roots:
+            roots.append(r)
+    if not roots:
+        for t in loose_paths[:12] + [cwd]:
+            r = _cg_root(_cg_path(t, cwd) if t != cwd else cwd)
+            if r and r not in roots:
+                roots.append(r)
+    if not roots:
+        # リポを並べたフォルダで for d in */; do git -C "$d" commit … のように回す形: 直下のリポを全部見る（最大80）
+        for t in explicit + [cwd]:
+            p = _cg_path(t, cwd) if t != cwd else cwd
+            if not p or not os.path.isdir(p) or "$" in p:
+                continue
+            try:
+                kids = sorted(os.listdir(p))
+            except Exception:
+                continue
+            for k in kids:
+                if os.path.isdir(os.path.join(p, k, ".git")) and len(roots) < 80:
+                    r = os.path.normcase(os.path.abspath(os.path.join(p, k)))
+                    if r not in roots:
+                        roots.append(r)
+    flat = re.sub(r"[\"'()]", " ", s2)
+    kind = None
+    if any(_runs_git_commit(part) for part in re.split(r"&&|;|\|\||\n|\bbash\s+-c\b|\bsh\s+-c\b", flat)):
+        kind = "strict"
+    else:
+        aliases = set()
+        for r in roots or [cwd]:
+            for ln in (_cg_git(r, "config", "--get-regexp", r"^alias\.") or "").splitlines():
+                k, _sp, v = ln.partition(" ")
+                if re.match(r"^\s*!?\s*(?:git\s+)?commit\b", v):
+                    aliases.add(k.split(".", 1)[-1])
+        if any(re.search(r"\bgit(?:\.exe)?\s+(?:-\S+\s+)*" + re.escape(a) + r"(?:\s|$)", flat) for a in aliases):
+            kind = "strict"
+        elif _CG_WORD.search(flat) and re.search(r"\bgit\b|subprocess|gitpython|pygit2|dulwich", flat, re.I):
+            kind = "loose"
+    return kind, roots
+
+
+def _cg_changed_md(root):
+    """作業ツリーで HEAD と違う .md（変更・追加・未追跡・名前の変更の新しい側）。"""
+    out = _cg_git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    if out is None:
+        return []
+    names, parts, k = [], out.split("\0"), 0
+    while k < len(parts):
+        e = parts[k]
+        k += 1
+        if len(e) < 4:
+            continue
+        st, rel = e[:2], e[3:]
+        if "R" in st or "C" in st:
+            k += 1  # 次は元の名前
+        if "D" in st and st.strip() in ("D", "DD"):
+            continue
+        if os.path.splitext(rel)[1].lower() in (".md", ".markdown"):
+            names.append(rel)
+    return names
+
+
 def commit_gate(ev):
     ti = ev.get("tool_input") or {}
     cmd = ti.get("command") if isinstance(ti, dict) else None
-    if not isinstance(cmd, str) or not any(_runs_git_commit(part) for part in re.split(r"&&|;|\|\||\n", cmd)):
+    if not isinstance(cmd, str) or not _CG_WORD.search(cmd) and not re.search(r"\bgit\b", cmd):
         return 0
-    base = ev.get("cwd") or os.getcwd()
-    m = _CG_C.search(cmd) or _CG_CD.search(cmd)
-    if m:
-        cand = os.path.expanduser(m.group(1).strip())
-        base = cand if os.path.isabs(cand) else os.path.join(base, cand)
-    root = (_cg_git(base, "rev-parse", "--show-toplevel") or "").strip()
-    if not root:
+    cwd = ev.get("cwd") or os.getcwd()
+    kind, roots = cg_targets(cmd, cwd)
+    if not kind:
         return 0
-    allf = re.search(r"\bcommit\b[^\n;&|]*\s(?:-a\b|--all\b|-[a-zA-Z]*a[a-zA-Z]*\b)", cmd) is not None
-    names = set((_cg_git(root, "diff", "--cached", "--name-only", "--diff-filter=ACMR") or "").splitlines())
-    if allf:
-        names |= set((_cg_git(root, "diff", "--name-only", "--diff-filter=ACMR") or "").splitlines())
-    bad = []
-    for rel in sorted(n for n in names if os.path.splitext(n)[1].lower() in (".md", ".markdown")):
-        if nd is not None and nd.is_fixture(rel):
-            continue
-        if allf:
-            try:
-                with io.open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
-                    text = fh.read()
-            except Exception:
+    bk_set_transcript(ev.get("transcript_path"))
+    if not roots:
+        if kind != "strict":
+            return 0
+        msg = ("report_render_guard（commit 時）: git commit の行き先のリポが分からないので止めた（本を挙げる行のリンクの検査を"
+               "黙って飛ばさないため）。git -C <リポの絶対パス> commit … の形で実行し直す。")
+        sys.stderr.buffer.write((msg + "\n").encode("utf-8"))
+        return 2
+    bad, t0 = [], time.time()
+    for root in roots:
+        for rel in sorted(_cg_changed_md(root)):
+            if (nd is not None and nd.is_fixture(rel)) or not book_on_path(rel) or time.time() - t0 > 40:
                 continue
-        else:
-            text = _cg_git(root, "show", ":" + rel)
-        if text is None:
-            continue
-        old = _cg_git(root, "show", "HEAD:" + rel)
-        v = new_book_violations(text, old, rel)
-        if v:
-            bad.append(_fmt(os.path.join(root, rel), [], [], [], v))
+            old = _cg_git(root, "show", "HEAD:" + rel)
+            texts = []
+            try:
+                full = os.path.join(root, rel)
+                if os.path.isfile(full) and os.path.getsize(full) < 3000000:
+                    with io.open(full, encoding="utf-8", errors="replace") as fh:
+                        texts.append(fh.read())
+            except Exception:
+                pass
+            staged = _cg_git(root, "show", ":" + rel)
+            if staged is not None and staged not in texts:
+                texts.append(staged)
+            v = []
+            for text in texts:
+                v = new_book_violations(text, old, rel)
+                if v:
+                    break
+            if v:
+                bad.append(_fmt(os.path.join(root, rel), [], [], [], v))
     if not bad:
         return 0
     _record_firing("report_render_guard_commit_gate", ev)
-    msg = ("report_render_guard（commit 時）: ステージした文書に、本を挙げているのにその本の実物ページ（出版社・書店・図書館の"
-           "書誌）へのリンクが無い行がある（2026-12-20 依頼者「それから、リンクになってない。このように本がリンクになっていない"
-           "ことは、修正と再発防止をして。」）。書いたのが誰でも、この commit で増えた行は止める。\n" + "\n".join(bad) + "\n"
-           "直し方: 書名を [『書名』](書誌の URL) にする（1冊ずつ・実際に開いて確かめた URL だけ）。依頼者がリンクを付けないと"
-           "言った場合だけ、その表・行の直前に <!-- booklink-ok: 「依頼者の発言の引用」 -->。")
+    msg = ("report_render_guard（commit 時）: commit するリポの .md（ステージ前・未追跡も含む）に、本を挙げているのにその本の"
+           "実物ページ（出版社・書店・図書館の書誌）へのリンクが無い行がある（2026-12-20 依頼者「それから、リンクになってない。"
+           "このように本がリンクになっていないことは、修正と再発防止をして。」）。書いたのが誰でも、HEAD に無い行は止める。\n"
+           + "\n".join(bad[:8]) + "\n"
+           "直し方: 書名を [『書名』](書誌の URL) にする（1冊ずつ・実際に開いて確かめた本のページ。検索結果・短縮 URL・"
+           "トップページは不可）。依頼者がリンクを付けないと言った場合だけ、その表・行の直前に "
+           "<!-- booklink-ok: 「依頼者の発言をそのまま引用」 -->（transcript の依頼者の発言と照合する）。")
     sys.stderr.buffer.write((msg + "\n").encode("utf-8"))
     sys.stderr.buffer.flush()
     return 2
