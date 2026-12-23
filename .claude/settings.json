@@ -382,6 +382,18 @@
           {
             "type": "command",
             "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/claim_evidence_guard.py\""
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/constraint_tradeoff_guard.py\""
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/requested_edit_guard.py\""
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/user_wording_guard.py\""
           }
         ]
       }
@@ -408,6 +420,10 @@
           {
             "type": "command",
             "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/feedback_carry_guard.py\""
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/user_wording_guard.py\""
           }
         ]
       }
