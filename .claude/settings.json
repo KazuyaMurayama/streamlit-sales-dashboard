@@ -160,6 +160,10 @@
           {
             "type": "command",
             "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/report_render_guard.py\" --commit-gate"
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/figure_drop_guard.py\""
           }
         ]
       },
@@ -188,6 +192,10 @@
           {
             "type": "command",
             "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/console_window_guard.py\""
+          },
+          {
+            "type": "command",
+            "command": "P=$(command -v python3 || command -v python) || exit 0; exec \"$P\" \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/figure_drop_guard.py\""
           }
         ]
       },
