@@ -286,6 +286,30 @@ def decide_batch(answer):
     return None
 
 
+SECTION_REF = re.compile(r"§\s*[0-9０-９A-ZＡ-Ｚ]|(?:計画|レポート|報告書|文書)の?\s*(?:第\s*)?[0-9０-９]+\s*(?:節|章)"
+                         r"|第\s*[0-9０-９]+\s*[節章]|セクション\s*[0-9０-９]")
+SECTION_ASK = re.compile(r"(?:ますか|ましょうか|ませんか|ですか|でしょうか|よい|いい)[^。\n]{0,6}[？?]|(?:(?<!待ち)(?<!待って)(?:ください|下さい)|もらえますか|いただけますか|お願いします)")
+
+
+def decide_section(answer):
+    """2026-12-29 (CORRECTION_DIGEST_20261214 C03, adopted and left undone): a request whose object is
+    a section number. 12-08 「計画 §6 の4点を「はい」で進めてよいですか？」 -> 「ファイル開かないと確認
+    できない依頼はやめて。今後もやめて」. The reader has to open a file to learn what is being asked.
+    Text in parentheses is a source note, not the request, and is ignored; a request that lists the
+    contents itself (two or more numbered items) passes. Fable 2026-12-29: catches this wording only.
+    Rephrasings (「6番」, a file name, 「残り4点」, no label) pass, and in the live Stop event stop_once
+    rule 0 defers the finding; it stops a draft only in answer_precheck."""
+    tail = closing(answer)
+    if not NA_LABEL.search(tail) or len(re.findall(r"[①-⑳]|(?m:^\s*[0-9]+[.)．])", tail)) >= 2:
+        return None
+    for _ in range(3):
+        tail = re.sub(r"（[^（）]*）|\([^()]*\)", "", tail)
+    for sent in re.split(r"(?<=[。？?])|\n", tail):
+        if SECTION_REF.search(sent) and SECTION_ASK.search(sent):
+            return re.sub(r"^\W{0,4}Next Action\W{0,4}[:：]\W*", "", sent.strip())
+    return None
+
+
 def decide(answer):
     """Return the matched hand-off phrase, or None. A run-and-report may span
     a line break, so the whole closing is searched; a label excuses only the
@@ -1135,10 +1159,11 @@ def main():
         recheck(ev, tp)      # v6: the re-answer after a block is checked too (it used to pass unread)
         return
     prompt, pts, answer = read_turn(tp)
-    hit = decide(answer) if prompt else None
-    batch = None if hit or not prompt else decide_batch(answer)
+    section = decide_section(answer) if prompt else None
+    hit = decide(answer) if prompt and not section else None
+    batch = None if hit or section or not prompt else decide_batch(answer)
     v3, final, tools = None, "", []
-    if prompt and not hit and not batch:
+    if prompt and not hit and not batch and not section:
         _p, _t, final, tools = read_turn_full(tp)
         v3 = unattempted(final, tools)
         if v3_excused(v3, final, prompt):
@@ -1146,10 +1171,10 @@ def main():
     if v3 and v3[0] == "batch":
         batch, v3 = v3[1], None
     stall = None
-    if prompt and not hit and not batch and not v3:
+    if prompt and not hit and not batch and not v3 and not section:
         stall = stalled(final, prompt, bool(bg_pending(tp, pts)))
     v5 = None
-    if prompt and not hit and not batch and not v3 and not stall:
+    if prompt and not hit and not batch and not v3 and not stall and not section:
         v5 = beyond(final, tools, prompt)
     if v5 and not (hit or batch or v3 or stall):
         # v5 is report-only since 2026-11-16 (Fable round 2: 15/51 defects, 26/50 legitimate
@@ -1158,7 +1183,7 @@ def main():
         sys.stdout.buffer.write(json.dumps({"systemMessage": "【丸投げ検査v5（注意のみ・止めない）】%s: 「%s」"
                                             % (V5_LABEL[v5[0]], v5[1][:60])}, ensure_ascii=True).encode("ascii"))
         return
-    if not hit and not batch and not v3 and not stall:
+    if not hit and not batch and not v3 and not stall and not section:
         return
     # keyed on the prompt's timestamp too: the same words sent again later
     # (「再開して」) are a new instruction and must be checked again
@@ -1172,6 +1197,13 @@ def main():
     except Exception:
         pass
     _record_firing(NAME, ev)
+    if section:
+        reason = ("【節番号だけの打診（1回のみ）】Next Action が、文書の節番号を指して依頼・質問をしている（「%s」）。"
+                  "依頼者はファイルを開かないと何を聞かれているか分からない（2026-12-08「ファイル開かないと確認できない"
+                  "依頼はやめて。今後もやめて」）。節番号を消し、聞く中身と、「はい」と答えると何が変わるかの例を"
+                  "この1文に書け。自分で決めてよい中身なら、聞かずにこのターンで実行して結果を報告せよ。" % section[:120])
+        sys.stdout.buffer.write(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=True).encode("ascii"))
+        return
     if batch:
         reason = ("【決定の一括依頼（1回のみ）】回答の締めで、ユーザーに複数の決定をまとめて求めている（%s）。"
                   "決定を頼む前に、1項目ずつ次の順で仕分けよ。"
