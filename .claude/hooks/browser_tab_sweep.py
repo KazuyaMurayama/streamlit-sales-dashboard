@@ -6,7 +6,9 @@ WHY (2027-01-01, user: 「ブラウザを操作した後、タブを開きっぱ
   (or a session whose connection drops) never reaches Stop, and the extension leaves every tab open when the
   connection ends. Measured over the 14 days before this file: 68 turns of killed/failed `claude -p` children left
   tabs, against 2 turns of interactive sessions; 49 tabs were open when this was written.
-  The earlier cleaner (Soulful-Content scripts/close_leftover_tabs.py) closed 1 tab in 45 logged attempts, because
+  The earlier cleaner (Soulful-Content scripts/close_leftover_tabs.py) closed something in 1 of 46 logged runs: 22 timed
+  out (cause not established; a leave dialog and a busy CPU slow the listing from 1 s to 19 s), 13 were skipped as in use,
+  10 could not close, because
   UI Automation's control view hides the tabs that do not fit in the tab strip, and pressing a narrow tab's close
   button has no effect. Nobody saw the failures: they only went to a log.
 
@@ -22,6 +24,9 @@ WHAT IT CLOSES: only tabs whose name carries a "Playwright · <client>" tab grou
   3. for tabs that are not blank: no session of the last KEEP_H hours said it keeps a tab open
   A page that asks 「このサイトを離れますか？」 is left open and reported, except the pages in SAFE_LEAVE, which only
   the note automation opens and which hold nothing that is not saved already.
+  Chrome does not ask for a page that has stopped responding: it just closes it (measured 2027-01-01: page blocked -> closed,
+  same page not blocked -> asked and kept). So while the CPU is at LOAD_MAX % or more, pages not in SAFE_LEAVE wait for the next
+  sweep, except the ones a launcher's own child opened (before=...). A page that hangs by itself on a calm PC is not covered.
 
 WHAT HAPPENS WHEN IT FAILS: the tabs are counted again after closing. If tabs that should be closed are still there
   FAIL_LIMIT times in a row, or leftovers stay LONG_H hours for whatever reason (in use, kept, skipped), the next SessionStart puts that in the session's context, so it is not silent.
@@ -49,11 +54,12 @@ except Exception:
 
 NAME = "browser_tab_sweep"
 IDLE_MIN, KEEP_H, THROTTLE_MIN, FAIL_LIMIT, LONG_H, BUDGET_S = 30, 12, 10, 2, 3, 80
+LOAD_MAX = 90
 SAFE_LEAVE = r"^公開設定 \| note"
 # The group must be the last part of the name: a page titled "... playwright · GitHub" in the user's own group is not ours.
-MARK = re.compile(r" - (?:Playwright · \S+ グループの一部|Part of (?:group )?Playwright · \S+(?: group)?)(?: - [^-]*)?$")
+MARK = re.compile(r" - (?:Playwright · \S+ グループの一部|Part of (?:group )?Playwright · \S+(?: group)?)(?: - [^-]*){0,2}$")
 SHELL_USE = re.compile(r"\bbrowser_(?:navigate|tabs|click|run_code\w*|evaluate|snapshot|type|file_upload|press_key)\b\s+['\"{]")
-KEEP = re.compile(r"(?:タブ|ページ|画面)[^。\n]{0,40}(?:開いたまま|閉じずに|残して(?:い|お|あ)|残しました|残した)")
+KEEP = re.compile(r"(?:タブ|ページ|画面)[^。\n]{0,40}(?:開いたまま|閉じずに|残して(?:い|お|あ)|残しました)")
 STATE = os.path.join(os.path.expanduser("~"), ".claude", "state", NAME + "_run")
 
 # What a launcher tells its child to run last (browser_run_code_unsafe). browser_tabs close never returns on a page that asks
@@ -114,11 +120,13 @@ for($q=0;$q -lt 60 -and (Dialogs).Count;$q++){ # opened before us, shown one aft
   if(!$same.Count -or @($same|?{$ids -notcontains $_.id}).Count){break}
   [void](Answer $m); Start-Sleep -Milliseconds 400 }
 if((Dialogs).Count){ ConvertTo-Json @{stop='dialog'} -Compress; exit }
-$stop=''
+$stop='';$next=0;$late=$false
+function Load { [int](Get-CimInstance Win32_Processor|Measure-Object LoadPercentage -Average).Average }
 foreach($o in @($tabs|?{$_.name -notlike 'about:blank*'})+@($tabs|?{$_.name -like 'about:blank*'})){ if($ids -notcontains $o.id){continue}
   if($sw.Elapsed.TotalSeconds -gt [int]$env:BTS_BUDGET){$stop='budget';break}
   if(Busy 15){$stop='busy';break}
-  if($env:BTS_IDLE -eq '1' -and (Conn) -ne 0){$stop='connected';break} # someone connected meanwhile: do not switch tabs under them
+  if($env:BTS_IDLE -eq '1' -and $sw.Elapsed.TotalSeconds -gt $next -and ($next=$sw.Elapsed.TotalSeconds+10) -and (Conn) -ne 0){$stop='connected';break} # someone connected meanwhile: do not switch tabs under them
+  if([int]$env:BTS_LOAD -lt 101 -and $o.name -notlike 'about:blank*' -and $o.name -notmatch $safe -and (Load) -ge [int]$env:BTS_LOAD){$res[$o.id]='CPU busy';$late=$true;continue} # a page that does not respond is closed without the question
   try{
     $p1=$o.e.GetCurrentPattern($SI); $p1.Select()
     for($i=0;$i -lt 20 -and !$p1.Current.IsSelected;$i++){ Start-Sleep -Milliseconds 50 }
@@ -127,19 +135,20 @@ foreach($o in @($tabs|?{$_.name -notlike 'about:blank*'})+@($tabs|?{$_.name -lik
     for($i=0;$i -lt 25;$i++){ Start-Sleep -Milliseconds 80; if((Dialogs).Count){ $res[$o.id]=Answer $o.name; break }; $g=$false; try{ $g=($null -eq $R.GetParent($o.e)) }catch{$g=$true}; if($g){$res[$o.id]='closed';break} }
   }catch{ $res[$o.id]='error '+$_.Exception.Message } }
 foreach($o in $sel){ if($ids -notcontains $o.id){ try{$o.e.GetCurrentPattern($SI).Select()}catch{} } }
+if($late -and !$stop){$stop='load'}
 ConvertTo-Json @{stop=$stop;res=$res} -Compress
 """
 
 
-def ps(ids=(), safe=SAFE_LEAVE, idle=False):
+def ps(ids=(), safe=SAFE_LEAVE, idle=False, load=101):
     """Run the UI Automation part. A temporary file with a BOM: Japanese text breaks on stdin (measured 2026-12-30)."""
     fd, f = tempfile.mkstemp(suffix=".ps1")
     try:
         with os.fdopen(fd, "w", encoding="utf-8-sig") as h:
             h.write(PS)
-        env = dict(os.environ, BTS_IDS=",".join(ids), BTS_SAFE=safe, BTS_BUDGET=str(BUDGET_S), BTS_IDLE="1" if idle else "0")
+        env = dict(os.environ, BTS_IDS=",".join(ids), BTS_SAFE=safe, BTS_BUDGET=str(BUDGET_S), BTS_IDLE="1" if idle else "0", BTS_LOAD=str(load))
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", f],
-                           stdin=subprocess.DEVNULL, env=env, capture_output=True, timeout=BUDGET_S + 40, creationflags=0x08000000)
+                           stdin=subprocess.DEVNULL, env=env, capture_output=True, timeout=BUDGET_S + 160, creationflags=0x08000000)
     finally:
         os.remove(f)
     out = r.stdout.decode("utf-8", "replace").strip()
@@ -203,16 +212,23 @@ def is_kept(t, st):
     return [t["id"], title(t["name"])] in st.get("kept", [])
 
 
-def pick(tabs, conn, busy, use):
-    """(tabs to close, reason for leaving some). `use` is called only when its answer matters."""
+def pick(tabs, conn, busy, use, before=None):
+    """(tabs to close, reason for leaving some). `use` is called only when its answer matters.
+    before: ids of the tabs that were there before a launcher started its child (see snapshot)."""
     mine = [t for t in tabs if is_ours(t["name"])]
     if not mine:
         return [], ""
     if busy:
         return [], "user is working in Chrome"
+    if before is not None and conn == 0:
+        new = [t for t in mine if t["id"] not in before]
+        if new:  # opened while the child ran, and nobody is connected now: the child's. The rest waits for the next sweep
+            return new, ""
     if conn == 0 and all(is_blank(t["name"]) for t in mine):
         return mine, ""
     idle, keep = use()
+    if conn != 0 and idle >= 1e9:
+        return [], "in use (live connection of a client that writes no transcript here)"
     blank = [t for t in mine if is_blank(t["name"])]
     if idle < IDLE_MIN:
         if conn != 0:
@@ -254,7 +270,15 @@ def with_age(st, n, why, now=None):
     return dict(st, seen=n, why=why, since=(st.get("since") or now or time.time()) if n else 0)
 
 
-def sweep(log=None, dry=False, force=False, safe=SAFE_LEAVE, only=None):
+def snapshot():
+    """Ids of the tabs now open; a launcher takes it before its child and passes it to sweep(before=...) after. None if unreadable."""
+    try:
+        return {t["id"] for t in ps()["tabs"]} if os.name == "nt" else None
+    except Exception:
+        return None
+
+
+def sweep(log=None, dry=False, force=False, safe=SAFE_LEAVE, only=None, before=None):
     """Close the leftovers. Returns the number closed (counted by reading the tab strip again)."""
     def say(m):
         _log(m)
@@ -269,13 +293,14 @@ def sweep(log=None, dry=False, force=False, safe=SAFE_LEAVE, only=None):
         os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
     except OSError:
         return 0
+    t0 = time.time()
     try:
         st = load_state()
         if not force and time.time() - st.get("t", 0) < THROTTLE_MIN * 60:
             return 0
         d = ps()
         tabs = [t for t in d["tabs"] if not only or only.lower() in t["name"].lower()]
-        todo, why = pick(tabs, d["conn"], d["busy"], last_use)
+        todo, why = pick(tabs, d["conn"], d["busy"], last_use, before)
         # A page that asked to stay loses its group when it was the last tab of it (measured 2027-01-01), so it is remembered by
         # id and title. It is only reported: not asked again every 30 minutes, and never closed once the group is gone.
         stray = [t for t in tabs if is_kept(t, st) and not is_ours(t["name"])]
@@ -291,16 +316,16 @@ def sweep(log=None, dry=False, force=False, safe=SAFE_LEAVE, only=None):
             new = dict(st, t=time.time()) if any(is_ours(t["name"]) for t in tabs) else dict(next_state(st, 0, []), kept=[])
         else:
             go = [t["id"] for t in todo if not is_kept(t, st) or re.search(safe, t["name"])]
-            r = ps(go, safe, idle=d["conn"] == 0) if go else {}
+            r = ps(go, safe, idle=d["conn"] == 0, load=LOAD_MAX if before is None else 101) if go else {}
             stop, res = r.get("stop") or "", r.get("res") or {}
             after = [t for t in ps()["tabs"] if not only or only.lower() in t["name"].lower()]
             now_ids = {t["id"] for t in after}
             left = [t for t in todo + stray if t["id"] in now_ids]
             n = len(todo) + len(stray)
-            say("closed %d / %d%s" % (n - len(left), n, " stop=" + stop if stop else ""))
+            say("closed %d / %d in %d s%s" % (n - len(left), n, time.time() - t0, " stop=" + stop if stop else ""))
             for t in left:
                 say("still open (%s): %s" % (res.get(t["id"], "not reached"), t["name"][:90]))
-            waiting = stop in ("busy", "budget", "connected")  # the next sweep goes on; not a failure
+            waiting = stop in ("busy", "budget", "connected", "load")  # the next sweep goes on; not a failure
             new = dict(st, t=time.time()) if left and waiting else next_state(st, len(left), [t["name"][:60] for t in left])
             new["kept"] = [[t["id"], title(t["name"])] for t in left if is_kept(t, st) or res.get(t["id"]) == "kept"]
         new = with_age(new, sum(is_ours(t["name"]) or is_kept(t, new) for t in after), why or stop)
@@ -308,7 +333,7 @@ def sweep(log=None, dry=False, force=False, safe=SAFE_LEAVE, only=None):
             json.dump(new, h, ensure_ascii=False)
         return len(todo) + len(stray) - len(left)
     except Exception as e:
-        say("failed: %r" % e)
+        say("failed after %d s: %r" % (time.time() - t0, e))
         st = load_state()  # read before the file is opened for writing
         with io.open(_path("state.json"), "w", encoding="utf-8") as h:
             json.dump(next_state(st, -1, [repr(e)[:200]]), h, ensure_ascii=False)
