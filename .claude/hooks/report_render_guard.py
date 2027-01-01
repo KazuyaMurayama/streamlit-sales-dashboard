@@ -1177,7 +1177,7 @@ def book_link_violations(text):
                 after0 = _bk_plain(pr[hp0.end():]).strip()
                 mm = re.match(r"^[（(]([^）)\n]{1,80})[）)]", after0)
                 if mm and _bk_meta(mm.group(1)) and not _BK_PARTICLE.match(after0[mm.end():].lstrip()):
-                    t0 = next(x for x in hp0.groups() if x)
+                    t0 = _bk_plain(next(x for x in hp0.groups() if x)).strip()  # 2027-01-01: [書名](URL) の句は書名だけにして照合する
             elif tp0 and _bk_meta(tp0.group(2)) and _BK_AFTER_OK.match(_bk_plain(pr)[tp0.end():]) \
                     and not _BK_LABEL_WORDS.match(tp0.group(1).strip()) and (_BK_PUB.search(tp0.group(2)) or _BK_YEAR.search(tp0.group(2))):
                 t0 = tp0.group(1).strip()
@@ -1220,7 +1220,7 @@ def book_link_violations(text):
             name_ok = bool(who and _BK_NAME.match(who) and not _BK_PARTICLE.match(tail.lstrip()) and not tail.lstrip().startswith("、"))
             if hp and "。" not in hp.group(0) and not after[:1] in (":", "：") and (
                     _BK_YEAR.search(rest) or _BK_PUB.search(rest) or name_ok):
-                titles = [next(x for x in hp.groups() if x)]
+                titles = [_bk_plain(next(x for x in hp.groups() if x)).strip()]  # 2027-01-01: [書名](URL) の句は書名だけにして照合する
             else:
                 it = _BK_ITALIC.search(_W_LINK.sub("", unicodedata.normalize("NFKC", rest_raw).replace("**", "")))
                 tp = _BK_TITLE_PAREN.match(rest.strip())

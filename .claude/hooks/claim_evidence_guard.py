@@ -100,7 +100,10 @@ _LAD = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "
 CACHE_DIR = os.path.join(_LAD, "claude_claim_evidence_guard")
 STATE_DIR = os.path.join(CACHE_DIR, "seen")
 MODEL = os.environ.get("CLAIM_EVIDENCE_MODEL") or "sonnet"
+CONFIRM_MODEL = os.environ.get("CLAIM_EVIDENCE_CONFIRM_MODEL") or "opus"
 JUDGE_TIMEOUT_S = 50
+CONFIRM_TIMEOUT_S = 100       # the Stop entry carries timeout=180 (HOOK_MANIFEST; deploy_all set_timeout)
+EVENT_LOG = os.path.join(CACHE_DIR, "events.jsonl")   # judged / block / unavailable (written via CACHE_DIR at call time)
 MIN_CHARS = 60
 EVIDENCE_MAX = 24000
 CACHE_MAX_AGE_S = 30 * 86400
@@ -140,6 +143,20 @@ def rule_stop(c):
     only the trigger case's shape -- the user is asked to act on an unmeasured cause,
     procedure, forecast or can't-do."""
     return _acts_on_estimate(c) or (c["support"] in BAD and c["asks_user"] and c["kind"] in ACT_KINDS)
+
+# Cheap first stage (no model): the rules only block an answer that asks the user to do something
+# or says work stopped. An answer with neither is not sent to the judge (cost and the Stop wait).
+ASK_RE = re.compile(r"ください|下さい|お願いし|してほしい|して欲しい|いただけ|頂け|もらえ|ご確認|ご判断|ご返信|"
+                    r"決めて|選んで|押して|開いて|閉じて|実行して|貼って|待って|再起動|ログイン|入力して|承認|"
+                    r"返信|教えて|試して|任せ|あなたが|依頼者が|ユーザーが|手動で|お手数")
+STOP_RE = re.compile(r"止め(まし|てい|た)|中断|保留|触って(い)?ません|触らず|手を付け|できません|できませんでした|"
+                     r"できない|見送|進められ|待ちます|待っています|不可能|無理")
+
+
+def needs_judge(answer):
+    t = answer_text(answer)
+    return bool(ASK_RE.search(t) or STOP_RE.search(t))
+
 
 HEDGE_RE = re.compile(r"未確認|確かめていな|確かめてはいな|確認していな|測っていな|見ていな|推定|推測|見込み|"
                       r"可能性|かもしれ|だろう|はずです|と思われ|と見てい|分かっていな|わかっていな")
@@ -183,8 +200,9 @@ support の値:
 - load: その主張が回答の中で担う役割。conclusion=結論・報告の要点／basis=依頼者への依頼・判断の根拠／stop=作業を止めた理由／detail=細部・補足
 - quote は回答からの逐語の引用（40字以内、そのまま回答に含まれる文字列）。
 - asks_user: その主張を根拠に依頼者へ行動・判断を頼んでいれば true。
+- measure: 作業者が何を測れば（読む・実行する）この主張を確かめられるか。30字以内。
 出力は JSON のみ:
-{"claims":[{"quote":"…","kind":"cause","support":"proxy","asks_user":true,"load":"basis","why":"30字以内"}]}
+{"claims":[{"quote":"…","kind":"cause","support":"proxy","asks_user":true,"load":"basis","why":"30字以内","measure":"30字以内"}]}
 該当が無ければ {"claims":[]}"""
 
 PROMPT_VER = hashlib.sha1(JUDGE_PROMPT.encode("utf-8")).hexdigest()[:6]
@@ -376,7 +394,7 @@ def parse_claims(raw, answer):
             continue
         out.append({"quote": q[:60], "kind": str(c.get("kind") or ""), "support": str(c.get("support") or ""),
                     "asks_user": bool(c.get("asks_user")), "load": str(c.get("load") or ""),
-                    "why": str(c.get("why") or "")[:60]})
+                    "why": str(c.get("why") or "")[:60], "measure": str(c.get("measure") or "")[:60]})
     return out
 
 
@@ -391,7 +409,7 @@ def _cache_path(key):
     return os.path.join(CACHE_DIR, "j_" + key + ".json")
 
 
-def judge(sl, model=None, use_cache=True):
+def judge(sl, model=None, use_cache=True, timeout=None):
     """-> list of claims, or None when the judge is unavailable."""
     p = build_prompt(sl)
     key = hashlib.sha1((PROMPT_VER + (model or MODEL) + "\0" + p).encode("utf-8", "replace")).hexdigest()[:20]
@@ -402,7 +420,7 @@ def judge(sl, model=None, use_cache=True):
                 return json.load(f)
         except Exception:
             pass
-    res = parse_claims(call_model(p, model=model), sl["answer"])
+    res = parse_claims(call_model(p, model=model, timeout=timeout), sl["answer"])
     if res is not None and use_cache:
         try:
             os.makedirs(CACHE_DIR, exist_ok=True)
@@ -433,6 +451,8 @@ def reason_text(block):
                                               SUPPORT_JA.get(c["support"], c["support"]),
                                               "・これを根拠に依頼者に行動を頼んでいる" if c.get("asks_user") else "",
                                               ("：" + c["why"]) if c.get("why") else ""))
+        if c.get("measure"):
+            lines.append("  → 通すには: %s（測った結果を回答に書けば、次の判定で裏付けありになる）" % c["measure"])
     lines.append("直し方: ①今このターンで測る（読む・実行する）。原因なら、競合する原因（自分の工程の誤り・見張りの欠陥を含む）も測る。"
                  "②測れないなら、その文の中に「推定」「未確認」と書き、依頼者への行動の依頼をその主張の上に置かない。"
                  "③推定のまま依頼するなら、先に測る手順（何を測れば確かめられるか）を自分で実行する。")
@@ -469,19 +489,46 @@ def _save_seen(sid, d):
         pass
 
 
+def _log_event(kind, ev, rows, **extra):
+    """one line per judged answer / block / unavailable, so the 1-week audit
+    (scripts/audit_claim_evidence_blocks.py) can count them in a time window (the firing log keeps
+    only a per-session total), re-read each blocked answer and judge whether the block was right,
+    and estimate the daily cost from the judged calls. Paths, ids, seconds and quotes only."""
+    try:
+        uuid = next((d.get("uuid") for d in reversed(rows) if d.get("type") == "assistant"), "")
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        d = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": kind,
+             "transcript": ev.get("transcript_path") or "", "uuid": uuid, "session": ev.get("session_id") or ""}
+        d.update(extra)
+        with io.open(os.path.join(CACHE_DIR, "events.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(d, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
 def _emit(obj):
     sys.stdout.buffer.write(json.dumps(obj, ensure_ascii=True).encode("ascii"))
     sys.stdout.buffer.flush()
 
 
-def analyze_rows(rows, model=None, use_cache=True, draft=None):
+def analyze_rows(rows, model=None, use_cache=True, draft=None, confirm=True):
+    """first stage: needs_judge (regex) -> MODEL; when it would block, CONFIRM_MODEL judges the
+    same evidence and only the claims it also blocks are kept (the reason quotes those)."""
     sl = slice_turn(rows)
     if not sl or len(_norm(answer_text(sl["answer"]))) < MIN_CHARS:
         return {"status": "skip", "claims": [], "block": []}
+    if not needs_judge(sl["answer"]):
+        return {"status": "skip_prefilter", "claims": [], "block": []}
     claims = judge(sl, model=model, use_cache=use_cache)
     if claims is None:
         return {"status": "unavailable", "claims": [], "block": []}
-    return {"status": "ok", "claims": claims, "block": blocking(claims, draft)}
+    b1 = blocking(claims, draft)
+    if not b1 or not confirm:
+        return {"status": "ok", "claims": claims, "block": b1}
+    c2 = judge(sl, model=CONFIRM_MODEL, use_cache=use_cache, timeout=CONFIRM_TIMEOUT_S)
+    if c2 is None:
+        return {"status": "unavailable_confirm", "claims": claims, "block": []}
+    return {"status": "ok", "claims": claims, "confirm_claims": c2, "block": blocking(c2, draft)}
 
 
 def main():
@@ -499,9 +546,14 @@ def main():
     rows = _plg.read_rows(tp)
     if _entrypoint(rows) == "sdk-cli":
         return
+    t0 = time.time()
     res = analyze_rows(rows)
-    if res["status"] == "unavailable":
+    if res["status"] not in ("skip", "skip_prefilter"):
+        _log_event("judged", ev, rows, sec=round(time.time() - t0, 1), status=res["status"],
+                   confirmed="confirm_claims" in res)
+    if res["status"] in ("unavailable", "unavailable_confirm"):
         _record_firing(NAME + "_unavailable", ev)
+        _log_event("unavailable", ev, rows, status=res["status"])
         return
     sid = "".join(ch for ch in (ev.get("session_id") or "x") if ch.isalnum() or ch in "-_")
     seen = _load_seen(sid)
@@ -512,6 +564,7 @@ def main():
         seen[hashlib.sha1(_norm(c["quote"]).encode("utf-8")).hexdigest()[:16]] = int(time.time())
     _save_seen(sid, seen)
     _record_firing(NAME, ev)
+    _log_event("block", ev, rows, quotes=[c["quote"] for c in fresh])
     _emit({"decision": "block", "reason": reason_text(fresh)})
 
 

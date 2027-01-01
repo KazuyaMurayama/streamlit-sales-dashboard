@@ -85,6 +85,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -343,13 +344,54 @@ def _parent_nums(num):
     return [".".join(parts[:k]) for k in range(1, len(parts))]
 
 
+# 付録の記号（「付録A」「付録A.1」「付録２」「Appendix B」）。番号（_NUM）を持たない付録の見出しを、記号で名指しできるようにする
+# （2026-12-16 依頼者「付録Aは削除して」が、見出しの名前の全文を引用に含まないため承認と認められなかった）
+_LABEL = re.compile(r"^\s*(付録\s*[A-Za-zＡ-Ｚａ-ｚ0-9０-９]+(?:[.．\-－][A-Za-z0-9０-９]+)*|appendix\s*[a-z0-9]+(?:[.\-][a-z0-9]+)*)"
+                    r"(?![A-Za-zＡ-Ｚａ-ｚ0-9０-９])", re.I)
+# 記号・番号の直後に、その見出しを丸ごと消す言い方が続く（「付録Aは削除して」「6章は丸ごと削って」「§6は不要」）。
+# 「付録Aの表は削除」「付録A以外は削除」「付録Aへ移して削除」「付録A.1は削除」は付録A全体の承認にしない（Fable 反証 2026-12-16）
+_WHOLE_TAIL = (r"(?:の?(?:章|節|部分))?(?:は|を|も|とも)?(?:もう)?(?:全部|全体|すべて|全て|丸ごと|中身ごと|ごと)?(?:は|を|も)?"
+               r"(?:" + DROP_WORD.pattern + r")")
+
+
+def _sq(s):
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", s or "")).lower()
+
+
+def _label_in(o, text):
+    """対象（Claude が書く印の対象）に見出し o の付録の記号がある。"""
+    m = _LABEL.match(o[1] or "")
+    return bool(m) and bool(re.search(re.escape(_sq(m.group(1))) + r"(?![a-z0-9]|[.\-][a-z0-9])", _sq(text)))
+
+
+def _whole_named(o, ph):
+    """句 ph が、見出し o を記号か番号で名指しして丸ごと消す承認になっている。"""
+    t, pats = _sq(ph), []
+    m = _LABEL.match(o[1] or "")
+    if m:
+        pats.append(re.escape(_sq(m.group(1))))
+    if o[3]:
+        pats.append(r"(?<![0-9.])(?:§|第)?" + re.escape(_ascii_num(o[3])) + r"(?:章|節)?")
+    return any(re.search(p + _WHOLE_TAIL, t) for p in pats)
+
+
+def _whole_ok(o, marks, approved):
+    """見出し o を丸ごと消す承認（下位の見出しにも広げてよい承認）。"""
+    for target, q in marks:
+        if q is None or q not in approved or not _target_names(o, target):
+            continue
+        if any(_whole_named(o, ph) for ph in PHRASE.split(q) if not KEEP_WORD.search(ph)):
+            return True
+    return False
+
+
 def _quote_names(o, q):
     """引用の、削除の語を含み残す・否定の語を含まない句（読点・句点で区切る。QC3-1）が、見出し o（番号か名前、
-    または「6章は丸ごと」のように親の番号＋全部・丸ごと）を指す。"""
+    付録の記号、または「6章は丸ごと」のように親の番号＋全部・丸ごと）を指す。"""
     for ph in PHRASE.split(q or ""):
         if not DROP_WORD.search(ph) or KEEP_WORD.search(ph):
             continue
-        if _has_num(o, ph):
+        if _has_num(o, ph) or _whole_named(o, ph):
             return True
         if ALL_WORD.search(ph) or "ごと" in ph:
             if any(_num_in(pn, ph) for pn in _parent_nums(o[3])):
@@ -364,7 +406,7 @@ def _quote_names(o, q):
 
 
 def _target_names(o, target):
-    if _has_num(o, target) or any(_num_in(pn, target) for pn in _parent_nums(o[3])):
+    if _has_num(o, target) or any(_num_in(pn, target) for pn in _parent_nums(o[3])) or _label_in(o, target):
         return True
     parts = [norm(p) for p in re.split(r"[、,/／・;；\n]|\s{2,}", target)]
     tn, name_norm = norm(target), o[2]
@@ -408,7 +450,14 @@ def compare(old, new, marks=(), approved=()):
     nh, nt = structure(new)
     mo = match_headings(oh, nh)
     missing = []
+    # 承認されて丸ごと落ちた見出しの階層（その下位の見出しも同じ承認で落としてよい）。
+    # 2026-12-16 依頼者「付録Aは削除して」→ 承認の問いに「はい」: 番号の無い下位見出し（#### nt-039『…』等）は
+    # 名前を引用に全部並べないと通らず、親を名指しした削除の承認が効かなかった。親が新しい版に残っている・
+    # 中身だけ消した場合は下位へ広げない。同じか上の階層の見出しが来たら範囲を閉じる。
+    dropped_ok = []
     for i, o in enumerate(oh):
+        while dropped_ok and dropped_ok[-1] >= o[0]:
+            dropped_ok.pop()
         if i not in mo:
             label = o[1]
         elif not _has_child(nh, mo[i]) and ((o[4] >= 3 and nh[mo[i]][4] == 0) or
@@ -417,8 +466,12 @@ def compare(old, new, marks=(), approved=()):
             label = o[1] + "（中身が空）"
         else:
             continue
-        if not _excused(o, marks, approved):
-            missing.append(label)
+        if dropped_ok or _excused(o, marks, approved):
+            # 下位へ広げるのは、丸ごと消す承認（記号・番号＋は/を＋削除の語）で丸ごと落ちた見出しだけ（Fable 反証 2026-12-16）
+            if i not in mo and (dropped_ok or _whole_ok(o, marks, approved)):
+                dropped_ok.append(o[0])
+            continue
+        missing.append(label)
     mo[-1] = -1
     sec_lost, narrowed, col_loss, shrunk = 0, [], 0, []
     for i, j in mo.items():
