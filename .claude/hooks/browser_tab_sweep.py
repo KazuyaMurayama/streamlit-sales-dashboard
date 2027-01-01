@@ -55,6 +55,7 @@ except Exception:
 NAME = "browser_tab_sweep"
 IDLE_MIN, KEEP_H, THROTTLE_MIN, FAIL_LIMIT, LONG_H, BUDGET_S = 30, 12, 10, 2, 3, 80
 LOAD_MAX = 90
+LIST_S = 90
 SAFE_LEAVE = r"^公開設定 \| note"
 # The group must be the last part of the name: a page titled "... playwright · GitHub" in the user's own group is not ours.
 MARK = re.compile(r" - (?:Playwright · \S+ グループの一部|Part of (?:group )?Playwright · \S+(?: group)?)(?: - [^-]*){0,2}$")
@@ -70,6 +71,8 @@ CLOSE_ALL = ("async (page) => { const ps = page.context().pages(); let n = 0; "
 
 PS = r"""
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
+$sw=[Diagnostics.Stopwatch]::StartNew();function Stage($n){[Console]::Error.WriteLine("stage {0:n0}s {1}" -f $sw.Elapsed.TotalSeconds,$n)} # the last one tells where a timeout hung
+Stage 'load assemblies'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type @'
 using System;using System.Text;using System.Collections.Generic;using System.Runtime.InteropServices;
@@ -92,7 +95,7 @@ public static List<long> Titled(string a,string b){var r=new List<long>();EnumWi
 $A=[System.Windows.Automation.AutomationElement];$P=[System.Windows.Automation.PropertyCondition]
 $R=[System.Windows.Automation.TreeWalker]::RawViewWalker
 $SI=[System.Windows.Automation.SelectionItemPattern]::Pattern;$IV=[System.Windows.Automation.InvokePattern]::Pattern
-$ids=@($env:BTS_IDS -split ',' | ?{$_});$safe=$env:BTS_SAFE;$sw=[Diagnostics.Stopwatch]::StartNew()
+$ids=@($env:BTS_IDS -split ',' | ?{$_});$safe=$env:BTS_SAFE
 function Busy([int]$s){ $f=Get-Process -Id ([U]::FgPid()) -ErrorAction SilentlyContinue; ($f -and $f.ProcessName -eq 'chrome' -and [U]::Idle() -lt $s) }
 function Conn { try{ $pp=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction Stop|?{$_.CommandLine -match 'playwright' -and $_.CommandLine -match '--extension'}|%{$_.ProcessId}); if(!$pp.Count){return 0}
   @(Get-NetTCPConnection -State Established -ErrorAction Stop|?{$pp -contains $_.OwningProcess}).Count }catch{-1} }
@@ -101,18 +104,18 @@ function Answer([string]$title){ $ok=($title -match $safe); $res=if($ok){'left'}
   for($z=0;$z -lt 6 -and (Dialogs).Count;$z++){ foreach($d in Dialogs){ $n=if($ok){'このページを離れる','Leave'}else{'キャンセル','Cancel'}
     foreach($x in $n){ $b=$A::FromHandle([IntPtr]$d).FindFirst('Descendants',(New-Object $P($A::NameProperty,$x))); if($b){$b.GetCurrentPattern($IV).Invoke();Start-Sleep -Milliseconds 700;break} } } } # a second question can follow the first
   $res }
-$tabs=@();$sel=@()
+$tabs=@();$sel=@();Stage 'list windows'
 foreach($w in $A::RootElement.FindAll('Children',(New-Object $P($A::ClassNameProperty,'Chrome_WidgetWin_1')))){
-  if($w.Current.Name -notmatch 'Google Chrome$'){continue}
+  if($w.Current.Name -notmatch 'Google Chrome$'){continue}; Stage 'read the tab strip'
   $t=$w.FindFirst('Descendants',(New-Object $P($A::ClassNameProperty,'Tab')));if(!$t){continue}
   $c=$R.GetFirstChild($R.GetParent($t))
   while($c){ if($c.Current.ClassName -eq 'Tab'){ $s=$false; try{$s=$c.GetCurrentPattern($SI).Current.IsSelected}catch{}
       $o=@{id=($c.GetRuntimeId() -join '.');name=$c.Current.Name;e=$c;sel=$s;w=$w.Current.NativeWindowHandle}; $tabs+=$o; if($s){$sel+=$o} }
     $c=$R.GetNextSibling($c) } }
-if($ids.Count -eq 0){
+if($ids.Count -eq 0){ Stage 'connections'
   $conn=Conn
   ConvertTo-Json @{conn=$conn;busy=(Busy 120);dialogs=(Dialogs).Count;tabs=@($tabs|%{@{id=$_.id;name=$_.name}})} -Compress -Depth 4; exit }
-$res=@{}
+$res=@{};Stage 'dialogs'
 for($q=0;$q -lt 60 -and (Dialogs).Count;$q++){ # opened before us, shown one after another: answer only when every tab with the title in front is ours
   $w=@(Get-Process chrome -ErrorAction SilentlyContinue|?{$_.MainWindowTitle -match 'Google Chrome$'})
   $m=if($w.Count -eq 1){$w[0].MainWindowTitle -replace ' - Google Chrome$',''}else{''}
@@ -127,6 +130,7 @@ foreach($o in @($tabs|?{$_.name -notlike 'about:blank*'})+@($tabs|?{$_.name -lik
   if(Busy 15){$stop='busy';break}
   if($env:BTS_IDLE -eq '1' -and $sw.Elapsed.TotalSeconds -gt $next -and ($next=$sw.Elapsed.TotalSeconds+10) -and (Conn) -ne 0){$stop='connected';break} # someone connected meanwhile: do not switch tabs under them
   if([int]$env:BTS_LOAD -lt 101 -and $o.name -notlike 'about:blank*' -and $o.name -notmatch $safe -and (Load) -ge [int]$env:BTS_LOAD){$res[$o.id]='CPU busy';$late=$true;continue} # a page that does not respond is closed without the question
+  Stage 'close a tab'
   try{
     $p1=$o.e.GetCurrentPattern($SI); $p1.Select()
     for($i=0;$i -lt 20 -and !$p1.Current.IsSelected;$i++){ Start-Sleep -Milliseconds 50 }
@@ -140,7 +144,7 @@ ConvertTo-Json @{stop=$stop;res=$res} -Compress
 """
 
 
-def ps(ids=(), safe=SAFE_LEAVE, idle=False, load=101):
+def ps(ids=(), safe=SAFE_LEAVE, idle=False, load=101, retry=True):
     """Run the UI Automation part. A temporary file with a BOM: Japanese text breaks on stdin (measured 2026-12-30)."""
     fd, f = tempfile.mkstemp(suffix=".ps1")
     try:
@@ -148,7 +152,13 @@ def ps(ids=(), safe=SAFE_LEAVE, idle=False, load=101):
             h.write(PS)
         env = dict(os.environ, BTS_IDS=",".join(ids), BTS_SAFE=safe, BTS_BUDGET=str(BUDGET_S), BTS_IDLE="1" if idle else "0", BTS_LOAD=str(load))
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", f],
-                           stdin=subprocess.DEVNULL, env=env, capture_output=True, timeout=BUDGET_S + 160, creationflags=0x08000000)
+                           stdin=subprocess.DEVNULL, env=env, capture_output=True, timeout=BUDGET_S + 160 if ids else LIST_S, creationflags=0x08000000)
+    except subprocess.TimeoutExpired as e:
+        last = [x for x in (e.stderr or b"").decode("utf-8", "replace").splitlines() if x.startswith("stage ")][-1:]
+        if not ids and retry:  # only reads, so it can be tried again
+            _log("listing timed out after %d s at: %s; trying again" % (e.timeout, "".join(last)))
+            return ps(ids, safe, idle, load, retry=False)
+        raise RuntimeError("timed out after %d s at: %s" % (e.timeout, "".join(last)))
     finally:
         os.remove(f)
     out = r.stdout.decode("utf-8", "replace").strip()
@@ -292,6 +302,7 @@ def sweep(log=None, dry=False, force=False, safe=SAFE_LEAVE, only=None, before=N
             os.remove(lock)
         os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
     except OSError:
+        say("another sweep is running, or one was killed less than 10 minutes ago: left to the next sweep")
         return 0
     t0 = time.time()
     try:
